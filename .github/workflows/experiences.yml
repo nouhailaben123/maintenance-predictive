@@ -17,6 +17,12 @@ on:
         description: "Lancer le test de performance du monitoring"
         type: boolean
         default: true
+      rates:
+        description: "Débits visés du test de performance, en mesures/s, séparés par des espaces"
+        default: "50 100 200 400 800 1600"
+      cpus:
+        description: "Limite de processeur du monitoring (ex. 0.25) pour provoquer la saturation ; vide = aucune limite"
+        default: ""
 
 permissions:
   contents: read
@@ -34,6 +40,14 @@ jobs:
 
       - name: Dépendances des scripts de test
         run: pip install -r scripts/requirements.txt matplotlib
+
+      - name: Limiter le processeur du monitoring (facultatif)
+        if: ${{ inputs.cpus != '' }}
+        env:
+          CPUS: ${{ inputs.cpus }}
+        run: |
+          printf 'services:\n  monitoring-service:\n    cpus: %s\n' "$CPUS" > docker-compose.override.yml
+          cat docker-compose.override.yml
 
       - name: Configuration et démarrage de la plateforme
         run: |
@@ -75,8 +89,11 @@ jobs:
 
       - name: Performance du monitoring
         if: ${{ inputs.perf }}
+        env:
+          RATES: ${{ inputs.rates }}
+          CPUS: ${{ inputs.cpus }}
         run: |
-          python scripts/scenarios/perf_monitoring.py --out ci-resultats/perf_monitoring
+          python scripts/scenarios/perf_monitoring.py --rates $RATES --note "limite de processeur du monitoring : ${CPUS:-aucune}" --out ci-resultats/perf_monitoring
           cat ci-resultats/perf_monitoring.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Journaux des services

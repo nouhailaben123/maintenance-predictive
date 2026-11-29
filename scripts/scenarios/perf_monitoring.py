@@ -158,7 +158,7 @@ def run_level(ch, rate, duration, machines, seqs, rng):
 
 
 # ---------------------------------------------------------------- rapport
-def write_report(rows, prefix, duration, machines):
+def write_report(rows, prefix, duration, machines, note=""):
     os.makedirs(os.path.dirname(prefix) or ".", exist_ok=True)
     with open(prefix + ".csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
@@ -171,16 +171,25 @@ def write_report(rows, prefix, duration, machines):
         f.write("# Performance du monitoring-service (une instance)\n\n")
         f.write(f"Date : {datetime.now():%Y-%m-%d %H:%M} — {duration:g} s par palier — {machines} machines fictives — "
                 "mesures publiées directement dans `q.monitoring`.\n\n")
+        if note:
+            f.write(f"Condition : {note}\n\n")
         f.write("| Débit visé (mes/s) | Débit émis | Débit traité | Retard en fin de palier | Retard max | "
                 "Résorption (s) | CPU du conteneur (%) | Temps moyen par mesure (ms) | Verdict |\n|---|---|---|---|---|---|---|---|---|\n")
         for r in rows:
             f.write(f"| {r['debit_cible']} | {r['debit_emis']} | {r['debit_traite']} | {r['retard_fin']} | {r['retard_max']} | "
                     f"{r['resorption_s']} | {r['cpu_pct']} | {r['temps_moyen_ms']} | {r['verdict']} |\n")
         f.write("\n")
-        if capacite is not None:
+        if sat and capacite is not None:
             f.write(f"**Débit soutenu par une instance : environ {capacite:g} mesures/s** (plus haut palier qui tient).\n")
+        elif capacite is not None:
+            f.write(f"**Aucun palier n'a saturé le monitoring : il soutient au moins {capacite:g} mesures/s.** "
+                    "C'est une borne basse, pas sa capacité maximale : relancer avec des débits plus élevés ou une limite de processeur.\n")
         if sat:
             f.write(f"Premier palier saturé : {sat['debit_cible']} mesures/s (retard de {sat['retard_fin']} messages en fin de palier).\n")
+        limites = [r["debit_cible"] for r in rows if r["debit_emis"] < 0.95 * r["debit_cible"]]
+        if limites:
+            f.write(f"\nATTENTION : le générateur de charge n'atteint pas le débit visé aux paliers {limites} "
+                    "(débit émis inférieur de plus de 5 %) : ces paliers ne donnent qu'une borne basse.\n")
         f.write("\nUn palier « tient » si le retard en fin d'émission est inférieur à une demi-seconde de trafic. "
                 "Le débit traité est estimé comme (messages émis − retard gagné) / durée, à `prefetch` messages près.\n")
     try:
@@ -211,6 +220,7 @@ def main():
     ap.add_argument("--duration", type=float, default=20.0, help="secondes par palier")
     ap.add_argument("--machines", type=int, default=20)
     ap.add_argument("--out", default="docs/tests/perf_monitoring")
+    ap.add_argument("--note", default="", help="condition d'exécution à inscrire dans le rapport (ex. limite de processeur)")
     a = ap.parse_args()
     rng = random.Random(42)
     machines = [f"PERF-{i:02d}" for i in range(1, a.machines + 1)]
@@ -229,7 +239,7 @@ def main():
             log(f"  émis {r['debit_emis']}/s, traité {r['debit_traite']}/s, retard {r['retard_fin']}, "
                 f"résorption {r['resorption_s']} s, CPU {r['cpu_pct']} %, {r['temps_moyen_ms']} ms/mesure -> {r['verdict']}")
             time.sleep(5)
-        write_report(rows, a.out, a.duration, a.machines)
+        write_report(rows, a.out, a.duration, a.machines, a.note)
         log(f"résultats écrits : {a.out}.md / .csv / .png")
     finally:
         conn.close()

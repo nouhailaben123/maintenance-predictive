@@ -1,0 +1,7 @@
+debit_cible,debit_emis,debit_traite,retard_fin,retard_max,resorption_s,cpu_pct,temps_moyen_ms,verdict
+50,50.0,50.0,0,0,0.0,3.24,0.097,tient
+100,100.0,100.0,0,0,0.0,5.04,0.138,tient
+200,200.0,200.0,0,0,0.0,4.19,0.077,tient
+400,400.0,400.0,0,0,0.0,8.04,0.071,tient
+800,800.0,800.0,0,0,0.0,12.69,0.068,tient
+1600,1600.0,1600.0,0,0,0.0,28.81,0.067,tient
