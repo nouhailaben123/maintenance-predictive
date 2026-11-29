@@ -1,0 +1,94 @@
+name: Expériences (scénarios de panne et performances)
+
+# Lancement manuel : onglet Actions, « Expériences », Run workflow.
+# Le workflow démarre toute la plateforme (docker compose) sur un serveur GitHub, exécute les scénarios de panne
+# et le test de performance du monitoring, puis dépose les résultats dans un artefact téléchargeable.
+# Rien ne tourne sur le poste de l'utilisateur. Les chiffres dépendent du serveur : voir environnement.txt.
+on:
+  workflow_dispatch:
+    inputs:
+      scenarios:
+        description: "Scénarios de panne à lancer (1 2 3 4a 4b 5) ; laisser vide pour aucun"
+        default: "1 2 3 4a 4b 5"
+      runs:
+        description: "Nombre d'essais par scénario"
+        default: "3"
+      perf:
+        description: "Lancer le test de performance du monitoring"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  experiences:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Dépendances des scripts de test
+        run: pip install -r scripts/requirements.txt matplotlib
+
+      - name: Configuration et démarrage de la plateforme
+        run: |
+          cp .env.example .env
+          docker compose up -d --build
+
+      - name: Attendre que le monitoring consomme
+        run: |
+          for i in $(seq 1 60); do
+            c=$(curl -sf -u admin:admin123 http://localhost:15672/api/queues/%2F/q.monitoring \
+                | python3 -c "import sys, json; print(json.load(sys.stdin)['consumers'])" 2>/dev/null || echo 0)
+            if [ "$c" -ge 1 ]; then echo "monitoring prêt"; break; fi
+            sleep 5
+          done
+          sleep 20
+          docker compose ps -a
+
+      - name: Décrire l'environnement d'exécution
+        run: |
+          mkdir -p ci-resultats
+          {
+            echo "Serveur GitHub Actions : ubuntu-latest"
+            echo "Commit : $GITHUB_SHA"
+            echo "Processeurs : $(nproc)"
+            free -m
+            docker version --format 'Docker {{.Server.Version}}'
+            uname -a
+          } | tee ci-resultats/environnement.txt
+
+      - name: Scénarios de panne
+        if: ${{ inputs.scenarios != '' }}
+        env:
+          SCENARIOS: ${{ inputs.scenarios }}
+          RUNS: ${{ inputs.runs }}
+        run: |
+          python scripts/scenarios/run_scenarios.py $SCENARIOS --runs "$RUNS"
+          cp docs/tests/scenarios_results.md ci-resultats/scenarios_results.md
+          cat docs/tests/scenarios_results.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Performance du monitoring
+        if: ${{ inputs.perf }}
+        run: |
+          python scripts/scenarios/perf_monitoring.py --out ci-resultats/perf_monitoring
+          cat ci-resultats/perf_monitoring.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Journaux des services
+        if: always()
+        run: |
+          mkdir -p ci-resultats
+          docker compose logs --no-color > ci-resultats/journaux-services.txt || true
+
+      - name: Déposer les résultats
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultats-experiences
+          path: ci-resultats/
+          retention-days: 30

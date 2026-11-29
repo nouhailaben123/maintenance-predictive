@@ -38,11 +38,18 @@ Les scripts utilisent `pika` et `psycopg` : le plus simple est le venv du monito
 # Fausses alertes : 30 minutes sans panne
 .\services\monitoring-service\venv\Scripts\python.exe scripts\scenarios\run_scenarios.py 6 --minutes 30 --label "mon réglage"
 
+# Performance du monitoring : débit maximal d'une instance (environ 5 minutes, sature le monitoring)
+.\services\monitoring-service\venv\Scripts\python.exe scripts\scenarios\perf_monitoring.py
+
 # Étude de réglage hors ligne (environ 3 minutes)
 .\services\monitoring-service\venv\Scripts\python.exe scripts\analysis\simulation_reglage.py 6 300
 ```
 
 Les scénarios 4 et 5 arrêtent réellement des conteneurs (relancés à la fin). Le script écrit `scenarios_results.md` : copiez-le sous un autre nom pour le conserver.
+
+### Exécuter sans toucher à son poste : GitHub Actions
+
+Le workflow `.github/workflows/experiences.yml` démarre toute la plateforme sur un serveur GitHub, lance les scénarios de panne et le test de performance, puis dépose les résultats dans un artefact. Dans l'onglet **Actions** du dépôt : **Expériences**, **Run workflow** (choix des scénarios, du nombre d'essais, du test de performance). Les tableaux s'affichent dans le résumé de l'exécution, et les fichiers (`scenarios_results.md`, `perf_monitoring.md`, `.csv`, `.png`, journaux, `environnement.txt`) sont dans l'artefact `resultats-experiences`. Les chiffres dépendent du serveur (nombre de processeurs, mémoire) : citer `environnement.txt` avec les résultats.
 
 ### Changer le réglage du monitoring pour une expérience
 
