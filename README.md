@@ -1,12 +1,150 @@
-# Maintenance Predictive
+# maintenance-predictive
 
-## Entrée des données et alertes
+Plateforme distribuée de **maintenance prédictive** de machines industrielles (Projet 3 du module *Systèmes Répartis et Distribués*, 2026).
+
+Des machines simulées envoient leurs mesures (température, vibration, consommation électrique, vitesse de rotation). Le système les stocke, calcule un **score de santé** par machine, déclenche des **alertes** et affiche l'état des machines et du système dans un tableau de bord. Chaque service tourne dans son propre conteneur Docker et communique par REST ou par RabbitMQ.
+
+## Sommaire
+
+1. [Architecture](#architecture)
+2. [Prérequis](#prérequis)
+3. [Installation et lancement](#installation-et-lancement)
+4. [Configuration](#configuration)
+5. [Utilisation](#utilisation)
+6. [Tests](#tests)
+7. [Documentation détaillée par service](#documentation-détaillée-par-service)
+8. [Structure du dépôt](#structure-du-dépôt), [Technologies](#technologies), [Dépannage](#dépannage), [Sécurité](#sécurité-environnement-de-démonstration), [Équipe](#équipe)
+
+## Architecture
+
+```mermaid
+flowchart LR
+  SIM[machine-simulator] -->|REST| ING[ingestion-service]
+  ING -->|AMQP| MF((measures.fanout))
+  MF --> QS[q.storage] --> STO[storage-service]
+  MF --> QM[q.monitoring] --> MON[monitoring-service]
+  MON --> HF((health.fanout))
+  HF --> QA[q.alerts] --> ALE[alert-service]
+  HF --> QH[q.health.store] --> STO
+  STO --> PG[(PostgreSQL)]
+  ALE --> PG
+  PG --> API[query-api]
+  API -->|REST| DASH[dashboard]
+```
+
+| Service | Rôle | Port |
+|---|---|---|
+| `machine-simulator` | Simule les machines ; permet d'injecter des pannes | 8001 |
+| `ingestion-service` | Valide les mesures reçues en REST et les publie dans RabbitMQ | 8000 |
+| `rabbitmq` | Messagerie : exchanges `measures.fanout` et `health.fanout`, file des messages invalides `q.dead` | 5672, 15672 (interface web) |
+| `monitoring-service` | Garde une fenêtre glissante par machine, calcule le score de santé, publie des événements de santé | 9102 (métriques, interne) |
+| `storage-service` | Enregistre les mesures et les scores dans PostgreSQL | - |
+| `alert-service` | Crée une alerte au changement d'état, la résout au retour à la normale | - |
+| `postgres` | Base de données | 5432 |
+| `query-api` | API de lecture seule pour le tableau de bord | 8002 |
+| `dashboard` | Interface web (HTML, JavaScript, Chart.js) servie par Nginx | 8080 |
+| `prometheus` | Collecte les métriques du monitoring et de RabbitMQ | 9090 |
+| `grafana` | Tableau de bord « État du système » | 3000 |
+
+Les formats des messages, les noms des exchanges et des files sont décrits dans [`docs/contrat.md`](docs/contrat.md). Les schémas d'architecture et de déploiement détaillés sont dans [`docs/architecture.md`](docs/architecture.md).
+
+## Prérequis
+
+- **Docker Desktop** (avec Docker Compose v2), démarré
+- **Git**
+- **Python 3.12 ou plus récent** (seulement pour les tests de bout en bout, les tests unitaires et les scénarios de panne)
+- Environ 3 Go d'espace disque pour les images
+- Une connexion Internet au premier lancement (téléchargement des images)
+
+## Installation et lancement
+
+Dans PowerShell (Windows) :
+
+```powershell
+git clone https://github.com/nouhailaben123/maintenance-predictive.git
+cd maintenance-predictive
+copy .env.example .env
+docker compose up -d --build
+docker compose ps
+```
+
+Dans un terminal bash (Linux, macOS) : remplacer `copy .env.example .env` par `cp .env.example .env`.
+
+Le premier lancement télécharge et construit les images : comptez plusieurs minutes. Quand tout est prêt, `postgres` et `rabbitmq` sont `healthy`, `rabbitmq-init` est `Exited (0)` (il crée les exchanges et les files, puis s'arrête) et les autres services sont `Up`.
+
+La base PostgreSQL est créée automatiquement au premier démarrage à partir de `db/init.sql`.
+
+## Configuration
+
+Le fichier `.env` (copié depuis `.env.example`) contient les identifiants lus par `docker-compose.yml` :
+
+| Variable | Rôle | Valeur par défaut |
+|---|---|---|
+| `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | Compte RabbitMQ | `admin`, `admin123` |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Compte et base PostgreSQL | `admin`, `admin123`, `maintenance` |
+| `API_KEY` | Clé exigée par l'ingestion (en-tête `X-API-Key`) | `dev-key` |
+| `GRAFANA_PASSWORD` | Mot de passe de Grafana (facultatif) | `admin` |
+
+Ces valeurs ne conviennent qu'à une démonstration locale : modifiez-les avant tout autre usage. Le fichier `.env` n'est jamais envoyé sur GitHub. Si vous changez un mot de passe après un premier démarrage, il faut recréer le volume concerné (voir Dépannage). Les variables propres à chaque service (seuils, délais, ports) sont décrites dans sa partie, plus bas.
+
+## Utilisation
+
+| Adresse | Contenu |
+|---|---|
+| http://localhost:8080 | Tableau de bord : machines, détail avec courbes, alertes |
+| http://localhost:3000 | Grafana, tableau « État du système » (utilisateur `admin`, mot de passe `admin` par défaut, ou la variable `GRAFANA_PASSWORD` du `.env`) |
+| http://localhost:9090/targets | Prometheus : état des sources de métriques |
+| http://localhost:15672 | Interface de RabbitMQ (identifiants `RABBITMQ_USER` et `RABBITMQ_PASSWORD` du `.env`) |
+| http://localhost:8002/docs | Documentation de la query-api |
+| http://localhost:8001/docs | Documentation du simulateur |
+| http://localhost:8000/docs | Documentation de l'ingestion |
+
+### Provoquer une panne
+
+Le simulateur pilote les machines `M-01`, `M-02` et `M-03`. Les modes sont `normal`, `idle`, `overheat`, `vibration_drift`, `stopped` et `sensor_cut`.
+
+```powershell
+# Surchauffe de M-01 : la carte passe à l'orange ou au rouge et une alerte apparaît
+curl.exe -X POST http://localhost:8001/machines/M-01/mode/overheat
+
+# Retour à la normale
+curl.exe -X POST http://localhost:8001/machines/M-01/resume
+```
+
+Sous bash, utiliser `curl -s` à la place de `curl.exe`.
+
+`stopped` et `sensor_cut` font cesser les mesures : la machine devient « Silencieuse » après environ 15 secondes. `vibration_drift` simule une dérive progressive de la vibration.
+
+### Arrêter
+
+```powershell
+docker compose down
+```
+
+Les données de PostgreSQL et de RabbitMQ sont conservées dans des volumes. N'utilisez pas `docker compose down -v` sauf si vous voulez tout effacer : sur certaines machines, RabbitMQ refuse ensuite de redémarrer (voir Dépannage).
+
+## Tests
+
+| Type | Commande | Détail |
+|---|---|---|
+| Tests unitaires de l'ingestion et des alertes | `python -m pytest -v` dans le dossier du service | Partie 6 |
+| Tests unitaires du monitoring (14 tests) | `pytest` dans `services\monitoring-service` | Partie 8.7 |
+| Test de bout en bout | `python tests/e2e/e2e_surchauffe.py` (les services doivent tourner) | Injecte une surchauffe, vérifie le changement d'état, l'alerte, le retour à la normale |
+| Scénarios de panne | `python scripts/scenarios/run_scenarios.py --runs 3` | Partie 9 ; résultats dans `docs/tests/` |
+
+Le test de bout en bout affiche une ligne par contrôle et les délais mesurés. Les scénarios de panne (arrêt du stockage, arrêt du monitoring, RabbitMQ coupé, message invalide, fausses alertes) et leurs résultats chiffrés sont détaillés dans la partie 9 ; les diagrammes de séquence sont dans [`docs/pannes.md`](docs/pannes.md).
+
+## Documentation détaillée par service
+
+Chaque partie décrit le fonctionnement, les variables d'environnement, les choix de conception et le lancement en local sans Docker du ou des services concernés.
+
+### Partie de l'étudiant 1 : entrée des données et alertes
 
 Partie de l'étudiant 1 : `machine-simulator`, `ingestion-service` et `alert-service`.
 
 ---
 
-## 1. Architecture du système
+#### 1. Architecture du système
 
 ```text
 machine-simulator --REST--> ingestion-service --AMQP--> measures.fanout --> (stockage, monitoring)
@@ -14,13 +152,15 @@ machine-simulator --REST--> ingestion-service --AMQP--> measures.fanout --> (sto
                   (monitoring) --> health.fanout --> q.alerts --> alert-service --> table alerts
 ```
 
-Le format des messages est fixé dans `docs/contrat.md`. Le lancement de l'ensemble de la plateforme est décrit dans le README racine. Les scénarios de panne sont décrits dans la partie de l'étudiante 3.
+Le format des messages est fixé dans `docs/contrat.md`. Le lancement de l'ensemble de la plateforme est décrit plus haut (« Installation et lancement »). Les scénarios de panne sont décrits dans la partie de l'étudiante 3.
 
 ---
 
-## 2. Lancement des services avec Docker
+#### 2. Lancement partiel, journaux et variables d'environnement
 
-### 2.1. Configuration et démarrage
+Pour démarrer **toute** la plateforme, voir « Installation et lancement » en haut de ce document. Les commandes ci-dessous ne démarrent que les services de cette partie.
+
+##### 2.1. Configuration et démarrage
 
 ```powershell
 copy .env.example .env
@@ -32,7 +172,7 @@ docker compose ps
 
 RabbitMQ et PostgreSQL doivent être `healthy` et `rabbitmq-init` doit afficher `Exited (0)`.
 
-### 2.2. Consulter les journaux
+##### 2.2. Consulter les journaux
 
 Pour voir les journaux des services :
 
@@ -42,7 +182,7 @@ docker compose logs -f machine-simulator
 docker compose logs -f alert-service
 ```
 
-### 2.3. Variables d'environnement
+##### 2.3. Variables d'environnement
 
 Les variables lues depuis le fichier `.env` sont :
 
@@ -55,9 +195,9 @@ Les variables lues depuis le fichier `.env` sont :
 
 ---
 
-# 3. Machine Simulator
+#### 3. Machine Simulator
 
-## 3.1. Présentation
+##### 3.1. Présentation
 
 Le `machine-simulator` simule des machines industrielles (M-01, M-02, M-03 par défaut).
 
@@ -69,7 +209,7 @@ L'état de chaque machine se pilote par une petite API.
 
 **Documentation interactive :** http://localhost:8001/docs
 
-## 3.2. Variables d'environnement
+##### 3.2. Variables d'environnement
 
 | Variable | Rôle | Défaut |
 |---|---|---|
@@ -78,7 +218,7 @@ L'état de chaque machine se pilote par une petite API.
 | `MACHINES` | Liste des machines, séparées par des virgules | `M-01,M-02,M-03` |
 | `INTERVAL_S` | Secondes entre deux mesures d'une machine | `1.0` |
 
-## 3.3. API de pilotage
+##### 3.3. API de pilotage
 
 | Méthode | Route | Effet |
 |---|---|---|
@@ -86,7 +226,7 @@ L'état de chaque machine se pilote par une petite API.
 | POST | `/machines/{id}/mode/{mode}` | Change le mode d'une machine (404 si machine inconnue, 400 si mode invalide) |
 | POST | `/machines/{id}/resume` | Retour au mode normal |
 
-## 3.4. Modes de simulation
+##### 3.4. Modes de simulation
 
 | Mode | Comportement |
 |---|---|
@@ -99,7 +239,7 @@ L'état de chaque machine se pilote par une petite API.
 
 Relancer un mode sur une machine déjà dans ce mode remet sa progression à zéro.
 
-## 3.5. Exemples d'utilisation de l'API
+##### 3.5. Exemples d'utilisation de l'API
 
 ```powershell
 curl.exe localhost:8001/machines
@@ -109,14 +249,14 @@ curl.exe -X POST localhost:8001/machines/M-02/mode/overheat
 curl.exe -X POST localhost:8001/machines/M-02/resume
 ```
 
-## 3.6. Fiabilité du côté client
+##### 3.6. Fiabilité du côté client
 
 - `message_id` (UUID) est généré par le simulateur, jamais par l'ingestion.
 - Après une erreur réseau ou une réponse 5xx, la même mesure (même `message_id`, même `seq`) est renvoyée avec un backoff exponentiel de 0,5 s à 10 s. Il n'y a donc ni trou dans les seq ni doublon à cause d'une panne.
 - Une réponse 4xx (clé invalide, format refusé) n'est pas renvoyée.
 - Pendant un arrêt (`stopped`, `sensor_cut`), `seq` n'avance pas : il n'y a pas de trou artificiel après la reprise.
 
-## 3.7. Lancer en local, sans Docker
+##### 3.7. Lancer en local, sans Docker
 
 ```powershell
 cd services\machine-simulator
@@ -132,9 +272,9 @@ uvicorn simulator:app --port 8001
 
 ---
 
-# 4. Ingestion Service
+#### 4. Ingestion Service
 
-## 4.1. Présentation
+##### 4.1. Présentation
 
 Porte d'entrée du système. Valide les mesures reçues en REST, les publie dans l'exchange `measures.fanout` de RabbitMQ et ne répond « accepté » qu'après la confirmation du broker.
 
@@ -142,7 +282,7 @@ Porte d'entrée du système. Valide les mesures reçues en REST, les publie dans
 
 **Documentation interactive :** http://localhost:8000/docs
 
-## 4.2. Variables d'environnement
+##### 4.2. Variables d'environnement
 
 | Variable | Rôle | Défaut |
 |---|---|---|
@@ -151,7 +291,7 @@ Porte d'entrée du système. Valide les mesures reçues en REST, les publie dans
 
 **Important :** dans Docker, l'hôte est `rabbitmq` (nom du service), jamais `localhost`.
 
-## 4.3. Routes API
+##### 4.3. Routes API
 
 | Méthode | Route | Rôle | Réponses |
 |---|---|---|---|
@@ -159,7 +299,7 @@ Porte d'entrée du système. Valide les mesures reçues en REST, les publie dans
 | POST | `/measures/batch` | Envoyer de 1 à 500 mesures (`{"measures": [...]}`) | Mêmes codes |
 | GET | `/health` | État du service | 200 |
 
-### Signification des codes HTTP
+###### Signification des codes HTTP
 
 | Code | Signification |
 |---|---|
@@ -168,7 +308,7 @@ Porte d'entrée du système. Valide les mesures reçues en REST, les publie dans
 | 422 | Format invalide (champ manquant, statut inconnu, seq négatif, timestamp sans fuseau) |
 | 503 | RabbitMQ indisponible : le client doit réessayer |
 
-## 4.4. Exemple d'envoi d'une mesure
+##### 4.4. Exemple d'envoi d'une mesure
 
 Créer un fichier `m.json` :
 
@@ -186,7 +326,7 @@ Envoyer la mesure :
 curl.exe -i -X POST localhost:8000/measures -H "X-API-Key: dev-key" -H "Content-Type: application/json" --data-binary "@m.json"
 ```
 
-## 4.5. Choix de conception
+##### 4.5. Choix de conception
 
 - **Publisher confirms :** le canal est ouvert avec `publisher_confirms=True`. Le 202 n'est renvoyé qu'après la confirmation, donc aucune mesure n'est acceptée puis perdue.
 - **Timeouts :** 3 s pour la connexion et 5 s par publication, afin de toujours répondre 503 plutôt que de rester bloqué. Après une erreur, la connexion est réinitialisée et recréée à la requête suivante.
@@ -197,7 +337,7 @@ curl.exe -i -X POST localhost:8000/measures -H "X-API-Key: dev-key" -H "Content-
 - **Routing key :** `routing_key = machine_id` : sans effet sur un exchange fanout, prépare un éventuel partitionnement par machine.
 - Si un lot échoue en cours de route, le client renvoie tout le lot avec les mêmes `message_id` ; le stockage absorbe les doublons par `ON CONFLICT DO NOTHING`.
 
-## 4.6. Lancer en local, sans Docker
+##### 4.6. Lancer en local, sans Docker
 
 ```powershell
 cd services\ingestion-service
@@ -213,9 +353,9 @@ uvicorn main:app --port 8000
 
 ---
 
-# 5. Alert Service
+#### 5. Alert Service
 
-## 5.1. Présentation
+##### 5.1. Présentation
 
 Consomme les événements de santé de la file `q.alerts` (publiés par le monitoring) et gère la table `alerts` de PostgreSQL.
 
@@ -223,7 +363,7 @@ La notification est simulée par un message dans les journaux.
 
 Le monitoring publie un événement par machine toutes les 5 secondes, donc le même état arrive répété. Le service n'alerte qu'au changement d'état.
 
-## 5.2. Variables d'environnement
+##### 5.2. Variables d'environnement
 
 | Variable | Rôle | Défaut |
 |---|---|---|
@@ -233,7 +373,7 @@ Le monitoring publie un événement par machine toutes les 5 secondes, donc le m
 | `COOLDOWN_SEC` | Une alerte résolue depuis moins de N secondes est rouverte au lieu d'en créer une autre | `30` |
 | `MIN_WARN_SEC` | Durée minimale d'un WARN avant d'ouvrir une alerte (filtre les pics isolés) | `8` |
 
-## 5.3. Règles de décision
+##### 5.3. Règles de décision
 
 | Événement reçu | Action |
 |---|---|
@@ -251,7 +391,7 @@ Le type d'alerte est déduit du préfixe de `reasons[0]` (`temperature_crit` don
 
 Une machine qui reçoit un état `declared_idle` ou `declared_stopped` n'est pas en alerte (état OK côté monitoring).
 
-## 5.4. Table alerts
+##### 5.4. Table alerts
 
 | Colonne | Contenu |
 |---|---|
@@ -265,7 +405,7 @@ Une machine qui reçoit un état `declared_idle` ou `declared_stopped` n'est pas
 Un index unique partiel sur `(machine_id, type) WHERE status = 'active'` garantit une seule alerte active par machine et par type, même avec plusieurs instances du service.
 
 (Adapter `-U` et `-d` à votre `.env`.)
-## 5.8. Lancer en local, sans Docker
+##### 5.8. Lancer en local, sans Docker
 
 ```powershell
 cd services\alert-service
@@ -281,11 +421,11 @@ python main.py
 
 ---
 
-# 6. Tests
+#### 6. Tests
 
 Les tests pytest ne nécessitent ni RabbitMQ ni PostgreSQL : le broker et la base sont simulés.
 
-## 6.1. Exécution des tests
+##### 6.1. Exécution des tests
 
 ```powershell
 cd services\ingestion-service
@@ -298,7 +438,7 @@ pip install -r requirements.txt pytest httpx
 python -m pytest -v
 ```
 
-## 6.2. Fonctionnalités testées
+##### 6.2. Fonctionnalités testées
 
 | Service | Ce qui est vérifié |
 |---|---|
@@ -307,15 +447,26 @@ python -m pytest -v
 
 ---
 
-## Messagerie, monitoring et pannes
+### Partie de l'étudiant 2 : base de données, stockage et query-api
+
+> À COMPLÉTER par l'étudiant 2, sur le modèle des autres parties (présentation, variables d'environnement, API, choix de conception, tests, lancement en local). Points attendus :
+
+- `db/init.sql` : tables `machines`, `measurements`, `thresholds`, `health_scores`, `alerts`, index, rôle `monitoring_ro` ; exécution au premier démarrage seulement.
+- `storage-service` : consomme `q.storage` et `q.health.store` ; insertion idempotente (`ON CONFLICT`) ; acquittement manuel après insertion ; messages invalides vers `q.dead` ; comportement quand PostgreSQL est indisponible.
+- `query-api` : routes `GET /machines`, `/machines/{id}/measurements`, `/machines/{id}/health`, `/alerts` ; port 8002 ; accès en lecture seule ; CORS.
+- Tests de charge (Locust) : débits testés (100, 500, 1000 mesures/s), résultats, goulots, scalabilité.
+
+---
+
+### Partie de l'étudiante 3 : messagerie, monitoring et pannes
 
 Partie de l'étudiante 3 : configuration de RabbitMQ, `monitoring-service`, tests de tolérance aux pannes.
 
 ---
 
-# 7. Messagerie RabbitMQ
+#### 7. Messagerie RabbitMQ
 
-## 7.1. Topologie
+##### 7.1. Topologie
 
 Toute la configuration est dans `infra/rabbitmq/definitions.json` : exchanges, files, liaisons.
 
@@ -333,7 +484,7 @@ monitoring-service --> health.fanout --+--> q.alerts -------> alert-service --> 
 chaque file (sauf q.dead) --rejet--> dead.exchange --> q.dead
 ```
 
-## 7.2. Garanties
+##### 7.2. Garanties
 
 | Choix | Effet |
 |---|---|
@@ -343,14 +494,14 @@ chaque file (sauf q.dead) --rejet--> dead.exchange --> q.dead
 | `x-dead-letter-exchange = dead.exchange` sur chaque file | Un message rejeté sans remise (`nack requeue=False`) va dans `q.dead` au lieu de bloquer la file |
 | Livraison **at-least-once** | Un message peut arriver deux fois ; chaque consommateur est idempotent (`message_id` pour les mesures, `event_id` pour les événements de santé) |
 
-## 7.3. Erreurs transitoires et définitives
+##### 7.3. Erreurs transitoires et définitives
 
 | Type | Exemples | Réaction |
 |---|---|---|
 | **Transitoire** (se corrige seule) | RabbitMQ ou PostgreSQL indisponible, nom d'hôte introuvable, connexion coupée | Pas d'ack : le message reste dans la file ; reconnexion avec attente croissante (1 s à 5 s pour le monitoring) |
 | **Définitive** (le message est défectueux) | JSON invalide, champ manquant, valeur hors format | `nack` sans remise : le message part dans `q.dead` |
 
-## 7.4. Création automatique des files
+##### 7.4. Création automatique des files
 
 Le service `rabbitmq-init` (image `curl`) envoie `definitions.json` à l'API de RabbitMQ (`POST /api/definitions`) une fois le broker `healthy`, puis s'arrête (`Exited (0)`). Les autres services attendent qu'il ait réussi (`service_completed_successfully`).
 
@@ -360,15 +511,15 @@ Interface web : http://localhost:15672 (`RABBITMQ_USER` et `RABBITMQ_PASSWORD` d
 
 ---
 
-# 8. Monitoring Service
+#### 8. Monitoring Service
 
-## 8.1. Présentation
+##### 8.1. Présentation
 
 Consomme les mesures de `q.monitoring`, garde une fenêtre glissante par machine, calcule un **score de santé** de 0 à 100 et un **état**, et publie un événement de santé dans `health.fanout`. C'est le seul service qui conserve un état en mémoire.
 
 **Port des métriques (interne) :** 9102
 
-## 8.2. États et score
+##### 8.2. États et score
 
 | État | Score | Condition |
 |---|---|---|
@@ -391,7 +542,7 @@ Le score est calculé sur la dernière mesure et toujours ramené dans la bande 
 
 La référence exclut les 20 dernières mesures : une dérive lente ne doit pas entrer dans sa propre référence. Ce choix et le seuil de 3,5 viennent de l'étude de la partie 9.3.
 
-## 8.3. Événement publié
+##### 8.3. Événement publié
 
 Un événement par machine à chaque changement d'état, et un battement toutes les 5 s :
 
@@ -409,7 +560,7 @@ Un événement par machine à chaque changement d'état, et un battement toutes 
 
 Raisons possibles : `temperature_warn`, `temperature_crit`, `vibration_*`, `power_*`, `rpm_*` (limites fixes), `<métrique>_zscore>3.5` (écart statistique), `no_data>15s`, `declared_idle`, `declared_stopped`. Le format complet est dans `docs/contrat.md`.
 
-## 8.4. Variables d'environnement
+##### 8.4. Variables d'environnement
 
 | Variable | Rôle | Défaut |
 |---|---|---|
@@ -428,14 +579,14 @@ Raisons possibles : `temperature_warn`, `temperature_crit`, `vibration_*`, `powe
 | `PREFETCH` | Messages en cours par consommateur | `100` |
 | `METRICS_PORT` | Port des métriques Prometheus | `9102` |
 
-## 8.5. Redémarrage et reprise
+##### 8.5. Redémarrage et reprise
 
 - **Au démarrage**, les fenêtres sont reconstruites depuis PostgreSQL (`measurements`, dix dernières minutes) : le service reprend sans repartir de zéro. Si la base est indisponible, il démarre en mode dégradé (fenêtres vides) et le journal l'indique.
 - **Si RabbitMQ tombe**, le service se reconnecte tout seul avec un délai croissant plafonné à 5 s ; pendant ce temps, les mesures s'accumulent dans `q.monitoring`.
 - **Les événements non encore publiés** sont gardés en mémoire et republiés avec le même `event_id` : le stockage les dédoublonne.
 - Un message invalide part dans `q.dead` sans bloquer la file.
 
-## 8.6. Métriques Prometheus
+##### 8.6. Métriques Prometheus
 
 | Métrique | Signification |
 |---|---|
@@ -448,7 +599,7 @@ Raisons possibles : `temperature_warn`, `temperature_crit`, `vibration_*`, `powe
 | `monitoring_health_score{machine_id}` | Dernier score de chaque machine |
 | `monitoring_process_seconds` | Durée de traitement d'une mesure |
 
-## 8.7. Tests et fonctionnalités testées
+##### 8.7. Tests et fonctionnalités testées
 
 ```powershell
 cd services\monitoring-service
@@ -469,7 +620,7 @@ pytest
 
 Les scénarios de panne de la partie 9 complètent ces tests unitaires : ils vérifient le comportement avec les vrais services Docker.
 
-## 8.8. Lancer en local, sans Docker
+##### 8.8. Lancer en local, sans Docker
 
 ```powershell
 cd services\monitoring-service
@@ -489,9 +640,9 @@ python main.py
 
 ---
 
-# 9. Scénarios de panne
+#### 9. Scénarios de panne
 
-## 9.1. Lancer les scénarios
+##### 9.1. Lancer les scénarios
 
 Prérequis : `docker compose up -d` (tous les services démarrés) et le venv du monitoring (il contient `pika` et `psycopg`). À la racine du dépôt :
 
@@ -509,7 +660,7 @@ Prérequis : `docker compose up -d` (tous les services démarrés) et le venv du
 
 Le script écoute RabbitMQ avec deux files d'espionnage (copie de `measures.fanout` et de `health.fanout`) : il ne dépend ni du stockage ni de l'alert-service, et ne prend aucun message aux vrais services. Les scénarios 4 et 5 **arrêtent vraiment** des conteneurs (ils sont relancés à la fin). Les résultats sont écrits dans `docs/tests/scenarios_results.md` (écrasé à chaque lancement) : copiez-le sous un autre nom pour le conserver.
 
-## 9.2. Scénarios et résultats
+##### 9.2. Scénarios et résultats
 
 Chaque scénario a été lancé 3 fois. Résultats détaillés dans `docs/tests/`.
 
@@ -525,7 +676,9 @@ Chaque scénario a été lancé 3 fois. Résultats détaillés dans `docs/tests/
 
 Une panne du réseau et un arrêt de la machine ne se distinguent pas depuis le monitoring : les deux donnent `SILENT`.
 
-## 9.3. Compromis détection précoce et fausses alertes
+Les diagrammes de séquence des pannes (arrêt du stockage, RabbitMQ coupé), le cas réel d'erreur transitoire classée à tort comme définitive et la liste des mécanismes qui garantissent 0 perte et 0 doublon sont dans `docs/pannes.md`.
+
+##### 9.3. Compromis détection précoce et fausses alertes
 
 Le z-score prévient avant la limite fixe, au prix de fausses alertes. Mesures et simulation (le vrai moteur, 16 réglages, 24 machine-heures chacun) :
 
@@ -537,7 +690,7 @@ Le z-score prévient avant la limite fixe, au prix de fausses alertes. Mesures e
 
 Coût du réglage retenu : le retour à `OK` après la fin d'une panne est plus lent (26 à 30 s au lieu de 5 à 24 s). Détails, comparaison simulation et Docker, et limites : `docs/tests/simulation_reglage.md` (script : `scripts/analysis/simulation_reglage.py`).
 
-## 9.4. Limites
+##### 9.4. Limites
 
 - Le simulateur produit un bruit gaussien indépendant ; de vraies machines ont un bruit plus complexe.
 - Une seule instance du monitoring : à fort débit, c'est le goulot. Les messages portent `routing_key = machine_id`, ce qui permettrait de répartir les machines entre plusieurs instances (exchange de hachage cohérent), non implémenté.
@@ -545,4 +698,105 @@ Coût du réglage retenu : le retour à `OK` après la fin d'une panne est plus 
 
 ---
 
-**Fin de la documentation.**
+### Partie de l'étudiant 4 : dashboard, Docker Compose, supervision et test de bout en bout
+
+> À COMPLÉTER par l'étudiant 4, sur le modèle des autres parties. Points attendus :
+
+- Tableau de bord : écrans (machines, détail, alertes, état du système), appels à la query-api, rafraîchissement.
+- Docker Compose : ordre de démarrage et healthchecks (voir [`docs/architecture.md`](docs/architecture.md)), volumes, redémarrage automatique.
+- Prometheus et Grafana : cibles collectées, panneaux du tableau « État du système ».
+- Test de bout en bout `tests/e2e/e2e_surchauffe.py` : contrôles effectués et délais attendus.
+
+---
+
+## Structure du dépôt
+
+```
+maintenance-predictive/
+├── docker-compose.yml            lancement de l'ensemble des services
+├── .env.example                  modèle du fichier de configuration (à copier en .env)
+├── services/                     un dossier par service, chacun avec son Dockerfile
+│   ├── machine-simulator/
+│   │   ├── simulator.py          machines simulées, modes de panne, API de pilotage (FastAPI)
+│   │   ├── requirements.txt      dépendances Python
+│   │   └── Dockerfile
+│   ├── ingestion-service/
+│   │   ├── main.py               routes /measures, /measures/batch, /health ; publication dans RabbitMQ
+│   │   ├── models.py             validation (Pydantic) des mesures reçues
+│   │   ├── requirements.txt
+│   │   └── Dockerfile
+│   ├── monitoring-service/
+│   │   ├── main.py               point d'entrée : chargement de la référence, reconstruction, démarrage
+│   │   ├── app/
+│   │   │   ├── config.py         variables d'environnement et réglages (seuils, délais)
+│   │   │   ├── models.py         validation des mesures reçues de q.monitoring
+│   │   │   ├── window.py         fenêtre glissante par machine (triée, dédoublonnée)
+│   │   │   ├── scoring.py        limites fixes, z-score, calcul du score et de l'état
+│   │   │   ├── engine.py         anti-rebond, détection du silence, événements de santé
+│   │   │   ├── runner.py         connexion à RabbitMQ, consommation, reconnexion, DLQ
+│   │   │   ├── db.py             seuils et reconstruction des fenêtres depuis PostgreSQL
+│   │   │   └── metrics.py        métriques Prometheus
+│   │   ├── tests/                test_scoring.py, test_engine.py (14 tests)
+│   │   ├── pytest.ini            chemin d'import pour lancer `pytest`
+│   │   ├── requirements.txt
+│   │   └── Dockerfile
+│   ├── storage-service/
+│   │   ├── main.py               consomme q.storage et q.health.store, insère dans PostgreSQL
+│   │   ├── requirements.txt
+│   │   └── Dockerfile
+│   ├── alert-service/
+│   │   ├── main.py               consomme q.alerts, crée et résout les alertes (table alerts)
+│   │   ├── requirements.txt
+│   │   └── Dockerfile
+│   └── query-api/
+│       ├── main.py               API de lecture seule (machines, mesures, santé, alertes)
+│       ├── requirements.txt
+│       └── Dockerfile
+├── dashboard/
+│   └── index.html                interface web (page unique), servie par un conteneur Nginx
+├── db/
+│   └── init.sql                  schéma et données de départ de PostgreSQL
+├── infra/
+│   ├── rabbitmq/definitions.json                     exchanges, files et liaisons
+│   ├── prometheus/prometheus.yml                     cibles collectées
+│   └── grafana/provisioning/                         source de données et tableau « État du système »
+├── docs/
+│   ├── contrat.md                formats des messages, exchanges et files
+│   ├── architecture.md           schémas d'architecture et de déploiement
+│   ├── pannes.md                 diagrammes de séquence des pannes, cas réel, mécanismes de 0 perte
+│   └── tests/                    résultats des scénarios de panne et étude de réglage (simulation_reglage.md)
+├── scripts/
+│   ├── dev_env.ps1               charge le .env et pointe RabbitMQ et PostgreSQL sur localhost
+│   ├── scenarios/run_scenarios.py        scénarios de panne automatisés
+│   └── analysis/simulation_reglage.py    simulation du réglage de la détection
+├── tests/e2e/e2e_surchauffe.py   test de bout en bout
+└── tools/                        outils de développement : fake_measures.py (mesures de test envoyées
+                                  directement dans RabbitMQ), dev_schema.sql (ancien schéma provisoire,
+                                  remplacé par db/init.sql)
+```
+
+## Technologies
+
+Python et FastAPI (services), RabbitMQ (messagerie asynchrone), PostgreSQL (stockage), Docker et Docker Compose (déploiement), Nginx, HTML, JavaScript et Chart.js (interface), Prometheus et Grafana (supervision).
+
+## Dépannage
+
+- **`db/init.sql` n'est pas pris en compte** (par exemple `relation "health_scores" does not exist`, ou le tableau de bord vide et `http://localhost:8002/machines` qui répond 500) : le fichier ne s'exécute qu'au premier démarrage d'une base vide. Pour repartir d'une base vide, arrêtez les services (`docker compose down`), supprimez le volume (`docker volume ls` donne son nom, qui se termine par `_pgdata`, puis `docker volume rm NOM`) et relancez.
+- **`password authentication failed` après un changement du `.env`** : les identifiants sont mémorisés dans le volume au premier démarrage. Recréez le volume concerné (`_pgdata` pour PostgreSQL, `_rabbitmq_data` pour RabbitMQ).
+- **RabbitMQ échoue avec `eacces` après un `down -v`** (Windows) : dans PowerShell, `docker compose down`, puis `docker run --rm -v maintenance-predictive_rabbitmq_data:/d alpine chown -R 999:999 /d`, puis `docker compose up -d`.
+- **Un port est déjà utilisé** : un autre programme occupe 3000, 5432, 8000, 8001, 8002, 8080 ou 9090. Arrêtez-le ou changez le port dans `docker-compose.yml`.
+- **Docker ne télécharge pas les images (`no such host`)** : problème de résolution de noms de Docker Desktop. Dans PowerShell, `wsl --shutdown`, puis redémarrez Docker Desktop.
+- **Windows, `docker-credential-desktop: executable file not found`** : supprimez la ligne `credsStore` du fichier `~/.docker/config.json`. Docker Desktop peut la remettre à chaque démarrage.
+
+## Sécurité (environnement de démonstration)
+
+Le projet est prévu pour une exécution locale. L'ingestion exige une clé d'API (`API_KEY` du `.env`). La query-api est en lecture seule, mais son CORS est ouvert à toutes les origines et Grafana utilise un mot de passe par défaut : ces deux points sont à durcir avant tout déploiement réel.
+
+## Équipe
+
+| Membre | Responsabilités |
+|---|---|
+| nouhailaben123 | Simulateur, ingestion, alertes, dépôt GitHub |
+| Abdelhadi Elqourchi | Base de données, stockage, query-api |
+| Maryam Ben Driouiche | RabbitMQ, monitoring, scénarios de panne |
+| oizys19 (Salma Aben) | Dashboard, Docker Compose, Prometheus et Grafana, test de bout en bout |
