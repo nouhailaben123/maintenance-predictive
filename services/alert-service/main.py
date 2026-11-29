@@ -2,6 +2,7 @@ import logging
 import os
 import re
 import time
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -10,11 +11,13 @@ import psycopg2
 from pydantic import AwareDatetime, BaseModel, Field, ValidationError
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logging.getLogger("pika").setLevel(logging.WARNING)
 log = logging.getLogger("alert-service")
 
 RABBITMQ_URL = os.environ.get("RABBITMQ_URL", "amqp://admin:admin123@localhost:5672/")
 QUEUE = "q.alerts"
-COOLDOWN_SEC = int(os.environ.get("COOLDOWN_SEC", "10"))
+COOLDOWN_SEC = int(os.environ.get("COOLDOWN_SEC", "30"))   # réouverture si résolue depuis moins de N s
+MIN_WARN_SEC = int(os.environ.get("MIN_WARN_SEC", "8"))    # durée minimale d'un WARN avant alerte
 PG = dict(
     host=os.environ.get("POSTGRES_HOST", "localhost"),
     port=int(os.environ.get("POSTGRES_PORT", "5432")),
@@ -25,7 +28,7 @@ PG = dict(
 )
 SEVERITY = {"WARN": "warning", "CRIT": "critical", "SILENT": "critical"}
 
-# Provisoire : la table officielle viendra de init.sql (étudiant 2).
+# Filet de sécurité : la table officielle vient de db/init.sql (étudiant 2).
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS alerts (
     id            BIGSERIAL PRIMARY KEY,
@@ -53,7 +56,8 @@ class HealthEvent(BaseModel):
 
 
 _conn = None
-last_state: dict[str, str] = {}   # dernier état vu par machine (anti-répétition)
+last_state: dict[str, str] = {}        # dernier état traité par machine (anti-répétition)
+warn_since: dict[str, datetime] = {}   # début d'un WARN en attente de confirmation
 
 
 def db():
@@ -101,7 +105,10 @@ def resolve(cur, machine_id: str, only_type: str | None = None):
 
 
 def open_or_escalate(cur, ev: HealthEvent):
+    if not ev.reasons:
+        return          # WARN sans raison (fin de fenêtre) : suite d'un incident, pas une nouvelle alerte
     atype, sev = alert_type(ev.reasons), SEVERITY[ev.state]
+
     cur.execute("SELECT id, severity FROM alerts "
                 "WHERE machine_id=%s AND type=%s AND status='active'", (ev.machine_id, atype))
     row = cur.fetchone()
@@ -111,12 +118,19 @@ def open_or_escalate(cur, ev: HealthEvent):
                         (sev, str(ev.event_id), row[0]))
             notify("CHANGEMENT", ev.machine_id, atype, sev)
         return
-    cur.execute("SELECT 1 FROM alerts WHERE machine_id=%s AND type=%s AND status='resolved' "
-                "AND resolved_at > now() - %s * interval '1 second'",
+
+    cur.execute("SELECT id FROM alerts WHERE machine_id=%s AND type=%s AND status='resolved' "
+                "AND resolved_at > now() - %s * interval '1 second' "
+                "ORDER BY resolved_at DESC LIMIT 1",
                 (ev.machine_id, atype, COOLDOWN_SEC))
-    if cur.fetchone():                         # cooldown anti-oscillation
-        log.info("cooldown: %s/%s ignorée", ev.machine_id, atype)
+    prev = cur.fetchone()
+    if prev:                                   # oscillation : on rouvre, sans nouvelle notification
+        cur.execute("UPDATE alerts SET status='active', resolved_at=NULL, "
+                    "severity=%s, last_event_id=%s WHERE id=%s",
+                    (sev, str(ev.event_id), prev[0]))
+        log.info("alerte rouverte (cooldown): %s/%s", ev.machine_id, atype)
         return
+
     cur.execute("INSERT INTO alerts (machine_id, type, severity, last_event_id) "
                 "VALUES (%s,%s,%s,%s) "
                 "ON CONFLICT (machine_id, type) WHERE status='active' DO NOTHING",
@@ -126,8 +140,18 @@ def open_or_escalate(cur, ev: HealthEvent):
 
 
 def process(ev: HealthEvent):
+    if ev.state != "WARN":
+        warn_since.pop(ev.machine_id, None)    # le WARN en attente est terminé : faux positif
+
     if last_state.get(ev.machine_id) == ev.state:
         return                                 # battement répété : on ignore (contrat §9.1)
+
+    # Un WARN qui démarre doit durer MIN_WARN_SEC avant d'ouvrir une alerte.
+    if ev.state == "WARN" and last_state.get(ev.machine_id) in (None, "OK"):
+        since = warn_since.setdefault(ev.machine_id, ev.window_end)
+        if (ev.window_end - since).total_seconds() < MIN_WARN_SEC:
+            return                             # last_state inchangé : on réévalue au prochain battement
+
     with db() as conn, conn.cursor() as cur:
         if ev.state == "OK":
             resolve(cur, ev.machine_id)
@@ -135,6 +159,7 @@ def process(ev: HealthEvent):
             if ev.state != "SILENT":           # la machine a repris : fin de l'alerte no_data
                 resolve(cur, ev.machine_id, "no_data")
             open_or_escalate(cur, ev)
+    warn_since.pop(ev.machine_id, None)
     last_state[ev.machine_id] = ev.state       # mémorisé seulement après le commit
 
 
@@ -167,7 +192,8 @@ def main():
             ch = conn.channel()
             ch.basic_qos(prefetch_count=10)
             ch.basic_consume(queue=QUEUE, on_message_callback=on_message)
-            log.info("alert-service en écoute sur %s", QUEUE)
+            log.info("alert-service en écoute sur %s (cooldown=%ss, min_warn=%ss)",
+                     QUEUE, COOLDOWN_SEC, MIN_WARN_SEC)
             ch.start_consuming()
         except pika.exceptions.AMQPError as e:
             log.error("RabbitMQ indisponible (%r), nouvelle tentative dans 3 s", e)
