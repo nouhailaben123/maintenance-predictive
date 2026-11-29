@@ -21,9 +21,9 @@ PG_DSN = (f"host={os.getenv('POSTGRES_HOST', 'postgres')} port={_i('POSTGRES_POR
 
 # Fenêtre et score
 WINDOW_SIZE = _i("WINDOW_SIZE", 60)
-BASELINE_SKIP_LAST = _i("BASELINE_SKIP_LAST", 10)   # mesures récentes exclues de la référence
+BASELINE_SKIP_LAST = _i("BASELINE_SKIP_LAST", 20)   # mesures récentes exclues de la référence (20 : une dérive lente ne contamine pas sa propre référence, cf. docs/tests/simulation_reglage.md)
 MIN_BASELINE = _i("MIN_BASELINE", 30)
-Z_WARN = _f("Z_WARN", 3.0)
+Z_WARN = _f("Z_WARN", 3.5)                           # seuil du z-score (3,0 donnait environ 4 à 8 fausses alertes par heure)
 SIGMA_MIN = {                                       # plancher d'écart-type par métrique
     "temperature_c": _f("SIGMA_MIN_TEMP", 0.5),
     "vibration_mms": _f("SIGMA_MIN_VIB", 0.1),
