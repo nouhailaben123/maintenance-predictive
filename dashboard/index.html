@@ -157,7 +157,7 @@ async function api(path) {
   if (!res.ok) throw new Error("HTTP " + res.status);
   return res.json();
 }
-const normMachine = m => ({ ...m, state: m.state || "SILENT", health_score: m.health_score ?? 0,
+const normMachine = m => ({ ...m, noData: !m.latest, state: m.state || "SILENT", health_score: m.health_score ?? 0,
   reasons: m.reasons || (m.state ? [] : ["no_data>15s"]), status: m.status || "stopped",
   latest: m.latest || { timestamp: new Date(0).toISOString(), temperature_c: 0, vibration_mms: 0, power_kw: 0, rpm: 0 } });
 const getMachines = async () => (USE_FAKE ? FAKE_MACHINES : await api("/machines")).map(normMachine);
@@ -214,11 +214,11 @@ function renderOverview() {
     const top = el("div", "row");
     top.append(el("h3", "", m.machine_id), el("span", "badge " + m.state, STATE_LABEL[m.state]));
     const mid = el("div", "row");
-    mid.append(el("span", "muted", `${m.type} · ${STATUS_LABEL[m.status] || m.status}`), el("span", "score", String(m.health_score)));
+    mid.append(el("span", "muted", `${m.type} · ${STATUS_LABEL[m.status] || m.status}`), el("span", "score", m.noData ? "—" : String(m.health_score)));
     const vals = el("div", "vals");
     for (const k in METRICS) {
       const cell = el("div");
-      cell.append(el("span", "muted", METRICS[k].label), el("br"), el("b", "", `${m.latest[k]} ${METRICS[k].unit}`));
+      cell.append(el("span", "muted", METRICS[k].label), el("br"), el("b", "", m.noData ? "—" : `${m.latest[k]} ${METRICS[k].unit}`));
       vals.append(cell);
     }
     card.append(top, mid, vals, el("div", "muted", (m.reasons.length ? m.reasons.map(reasonText).join(", ") + " · " : "") + seen(ageS(m))));
@@ -248,7 +248,7 @@ async function renderDetail() {
   head.replaceChildren();
   const row = el("div", "row");
   row.style.justifyContent = "flex-start";
-  row.append(el("span", "badge " + m.state, STATE_LABEL[m.state]), el("span", "", `Score de santé : ${m.health_score}/100`),
+  row.append(el("span", "badge " + m.state, STATE_LABEL[m.state]), el("span", "", `Score de santé : ${m.noData ? "—" : m.health_score + "/100"}`),
              el("span", "muted", `${STATUS_LABEL[m.status] || m.status} · dernière mesure ${seen(ageS(m))}`));
   head.append(row);
   if (m.reasons.length) head.append(el("p", "muted", "Raisons : " + m.reasons.map(reasonText).join(", ")));
@@ -256,7 +256,7 @@ async function renderDetail() {
   tiles.replaceChildren();
   for (const k in METRICS) {
     const t = el("div", "tile");
-    t.append(el("span", "muted", METRICS[k].label), el("b", "", `${m.latest[k]} ${METRICS[k].unit}`));
+    t.append(el("span", "muted", METRICS[k].label), el("b", "", m.noData ? "—" : `${m.latest[k]} ${METRICS[k].unit}`));
     tiles.append(t);
   }
   const [rows, health] = await Promise.all([getMeasurements(currentId), getHealth(currentId)]);

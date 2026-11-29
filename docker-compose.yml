@@ -62,6 +62,12 @@ services:
         condition: service_completed_successfully
     ports:
       - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/docs')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
     restart: unless-stopped
 
   machine-simulator:
@@ -70,7 +76,8 @@ services:
       INGESTION_URL: http://ingestion-service:8000
       API_KEY: ${API_KEY}
     depends_on:
-      - ingestion-service
+      ingestion-service:
+        condition: service_healthy
     ports:
       - "8001:8001"
     restart: unless-stopped
