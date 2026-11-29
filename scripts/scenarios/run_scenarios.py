@@ -576,10 +576,16 @@ def s6_false_positives():
     t_end = t0 + MINUTES * 60
     log(f"observation de {len(ids)} machine(s) pendant {MINUTES:g} min, sans aucune panne ...")
     next_log = t0 + 300
+    last_tick, pause = t0, 0.0     # veille du PC : un trou dans la boucle invalide la mesure
     try:
         while time.time() < t_end:
             spy.drain()
             time.sleep(1)
+            now = time.time()
+            if now - last_tick > 10:
+                pause += now - last_tick - 1
+                log(f"!!! trou de {now - last_tick:.0f} s dans l'observation (veille du PC ?) : mesure invalide")
+            last_tick = now
             if time.time() >= next_log:
                 n = len(false_alert_episodes(spy.events, t0, time.time()))
                 log(f"... {int((time.time() - t0) / 60)} min écoulées, {n} fausse(s) alerte(s) jusqu'ici")
@@ -606,11 +612,13 @@ def s6_false_positives():
         "dont_crit": sum(1 for e in eps if e["state"] == "CRIT"),
         "dont_silence": sum(1 for e in eps if e["state"] == "SILENT"),
         "causes": causes,
-        "detail": [f"{e['machine_id']} {e['state']} {e['reasons'][:1]} {r1(e['duration'])}s" for e in eps],
+        "pause_pc_s": round(pause),
+        "detail":[f"{e['machine_id']} {e['state']} {e['reasons'][:1]} {r1(e['duration'])}s" for e in eps],
     })
     # Réussi : observation complète (>= 90 % de la durée demandée) et aucune fausse alerte grave (CRIT ou SILENT).
     # Le taux de WARN n'est pas jugé : il est rapporté, et se compare d'un réglage à l'autre.
-    r.ok = minutes >= 0.9 * MINUTES and r.data["dont_crit"] == 0 and r.data["dont_silence"] == 0
+    r.ok = (minutes >= 0.9 * MINUTES and pause < 10
+            and r.data["dont_crit"] == 0 and r.data["dont_silence"] == 0)
     return r
 
 
