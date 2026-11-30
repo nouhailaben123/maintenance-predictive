@@ -68,7 +68,6 @@ def db():
             cur.execute(SCHEMA)
     return _conn
 
-
 def reset_db():
     global _conn
     try:
