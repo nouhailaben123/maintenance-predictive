@@ -131,16 +131,19 @@ Les données de PostgreSQL et de RabbitMQ sont conservées dans des volumes. N'u
 | Tests unitaires du monitoring (14 tests) | `pytest` dans `services\monitoring-service` | Partie 8.7 |
 | Test de bout en bout | `python tests/e2e/e2e_surchauffe.py` (les services doivent tourner) | Injecte une surchauffe, vérifie le changement d'état, l'alerte, le retour à la normale |
 | Scénarios de panne | `python scripts/scenarios/run_scenarios.py --runs 3` | Partie 9 ; résultats dans `docs/tests/` |
+| Performance du monitoring (débit maximal d'une instance) | `python scripts/scenarios/perf_monitoring.py` | Partie 9.4 ; analyse dans [`docs/tests/PERFORMANCE_MONITORING.md`](docs/tests/PERFORMANCE_MONITORING.md) |
+| Tests de charge (Locust) | `bash tests/load/run_all.sh` (environ 12 minutes) | Ingestion et stockage, de 100 à 1000 mesures/s ; analyse dans [`docs/tests/ANALYSE.md`](docs/tests/ANALYSE.md) |
+| Expériences sans solliciter son poste | Onglet **Actions** du dépôt, workflow « Expériences » | Partie 9.1 ; GitHub Actions |
 
-Le test de bout en bout affiche une ligne par contrôle et les délais mesurés. Les scénarios de panne (arrêt du stockage, arrêt du monitoring, RabbitMQ coupé, message invalide, fausses alertes) et leurs résultats chiffrés sont détaillés dans la partie 9 ; les diagrammes de séquence sont dans [`docs/pannes.md`](docs/pannes.md).
+Le test de bout en bout affiche une ligne par contrôle et les délais mesurés. L'index de tous les résultats et la manière de les reproduire sont dans [`docs/tests/README.md`](docs/tests/README.md). Les scénarios de panne (arrêt du stockage, arrêt du monitoring, RabbitMQ coupé, message invalide, fausses alertes) et leurs résultats chiffrés sont détaillés dans la partie 9 ; les diagrammes de séquence sont dans [`docs/pannes.md`](docs/pannes.md).
 
 ## Documentation détaillée par service
 
 Chaque partie décrit le fonctionnement, les variables d'environnement, les choix de conception et le lancement en local sans Docker du ou des services concernés.
 
-### Partie de l'étudiant 1 : entrée des données et alertes
+### Partie de BENTALEB Nouhaila : entrée des données et alertes
 
-Partie de l'étudiant 1 : `machine-simulator`, `ingestion-service` et `alert-service`.
+Partie de BENTALEB Nouhaila : `machine-simulator`, `ingestion-service` et `alert-service`.
 
 ---
 
@@ -152,7 +155,7 @@ machine-simulator --REST--> ingestion-service --AMQP--> measures.fanout --> (sto
                   (monitoring) --> health.fanout --> q.alerts --> alert-service --> table alerts
 ```
 
-Le format des messages est fixé dans `docs/contrat.md`. Le lancement de l'ensemble de la plateforme est décrit plus haut (« Installation et lancement »). Les scénarios de panne sont décrits dans la partie de l'étudiante 3.
+Le format des messages est fixé dans `docs/contrat.md`. Le lancement de l'ensemble de la plateforme est décrit plus haut (« Installation et lancement »). Les scénarios de panne sont décrits dans la partie de BEN DRIOUICHE Maryam (sections 7 à 9).
 
 ---
 
@@ -447,9 +450,9 @@ python -m pytest -v
 
 ---
 
-### Partie de l'étudiant 2 : base de données, stockage et query-api
+### Partie de ELQOURCHI Abdelhadi : base de données, stockage et query-api
 
-> À COMPLÉTER par l'étudiant 2, sur le modèle des autres parties (présentation, variables d'environnement, API, choix de conception, tests, lancement en local). Points attendus :
+> À COMPLÉTER par ELQOURCHI Abdelhadi, sur le modèle des autres parties (présentation, variables d'environnement, API, choix de conception, tests, lancement en local). Points attendus :
 
 - `db/init.sql` : tables `machines`, `measurements`, `thresholds`, `health_scores`, `alerts`, index, rôle `monitoring_ro` ; exécution au premier démarrage seulement.
 - `storage-service` : consomme `q.storage` et `q.health.store` ; insertion idempotente (`ON CONFLICT`) ; acquittement manuel après insertion ; messages invalides vers `q.dead` ; comportement quand PostgreSQL est indisponible.
@@ -458,9 +461,9 @@ python -m pytest -v
 
 ---
 
-### Partie de l'étudiante 3 : messagerie, monitoring et pannes
+### Partie de BEN DRIOUICHE Maryam : messagerie, monitoring et pannes
 
-Partie de l'étudiante 3 : configuration de RabbitMQ, `monitoring-service`, tests de tolérance aux pannes.
+Partie de BEN DRIOUICHE Maryam : configuration de RabbitMQ, `monitoring-service`, tests de tolérance aux pannes.
 
 ---
 
@@ -660,9 +663,11 @@ Prérequis : `docker compose up -d` (tous les services démarrés) et le venv du
 
 Le script écoute RabbitMQ avec deux files d'espionnage (copie de `measures.fanout` et de `health.fanout`) : il ne dépend ni du stockage ni de l'alert-service, et ne prend aucun message aux vrais services. Les scénarios 4 et 5 **arrêtent vraiment** des conteneurs (ils sont relancés à la fin). Les résultats sont écrits dans `docs/tests/scenarios_results.md` (écrasé à chaque lancement) : copiez-le sous un autre nom pour le conserver.
 
+**Sans solliciter son poste** : le workflow `.github/workflows/experiences.yml` démarre toute la plateforme sur un serveur GitHub, lance les scénarios et le test de performance, puis dépose les résultats dans un artefact téléchargeable. Dans l'onglet **Actions** du dépôt : « Expériences », **Run workflow** (scénarios, nombre d'essais, débits et limite de processeur au choix). Détails dans [`docs/tests/README.md`](docs/tests/README.md).
+
 ##### 9.2. Scénarios et résultats
 
-Chaque scénario a été lancé 3 fois. Résultats détaillés dans `docs/tests/`.
+Chaque scénario a été lancé 3 fois en local, puis rejoué sur GitHub Actions (3 exécutions indépendantes, tous les scénarios réussis : `docs/tests/ci-run1`, `ci-run2-a`, `ci-run3-b`). Résultats détaillés dans `docs/tests/`.
 
 | # | Scénario | Résultat mesuré |
 |---|---|---|
@@ -670,8 +675,8 @@ Chaque scénario a été lancé 3 fois. Résultats détaillés dans `docs/tests/
 | 2 | **Dérive de vibration** (`vibration_drift`) | Détectée par le z-score en 19 s en moyenne, soit **25 s avant** la limite d'avertissement et **72 s avant** la limite critique (réglage final) |
 | 3 | **Machine silencieuse** (`stopped`) | `SILENT` en 15 s (score 0, `no_data>15s`) ; retour à `OK` dès la première mesure (0,5 à 1 s) |
 | 4a | **Arrêt du stockage** 30 s | 89 à 105 messages accumulés dans `q.storage`, rattrapage en 5 à 8 s, **0 perte** (chaque mesure publiée retrouvée en base), 0 doublon |
-| 4b | **Arrêt du monitoring** 30 s | 87 à 99 messages accumulés dans `q.monitoring`, rattrapage en 2 à 8 s, 0 trou de `seq`, 0 doublon, **aucun faux `SILENT`** (fenêtres reconstruites depuis PostgreSQL) |
-| 5 | **RabbitMQ coupé** 25 s, puis message invalide | L'ingestion répond **503**, le simulateur réessaie, **0 perte** ; le message invalide arrive dans `q.dead` en 4 à 5 s sans bloquer le flux ; reconnexion du monitoring en 18 s (**43 s** avant la correction du backoff), dont 13 s de démarrage de RabbitMQ |
+| 4b | **Arrêt du monitoring** 30 s | 87 à 99 messages accumulés dans `q.monitoring`, rattrapage en 2 à 8 s, 0 trou de `seq`, 0 doublon, **aucun faux `SILENT`** (fenêtres reconstruites depuis PostgreSQL ; sur GitHub Actions, environ 110 mesures reçues deux fois à la reprise, depuis la base puis depuis la file, sont ignorées grâce à `message_id`) |
+| 5 | **RabbitMQ coupé** 25 s, puis message invalide | L'ingestion répond **503**, le simulateur réessaie, **0 perte** ; le message invalide arrive dans `q.dead` en 4 à 5 s sans bloquer le flux ; reconnexion du monitoring en 18 s (**43 s** avant la correction du backoff), dont 13 s de démarrage de RabbitMQ (12,6 à 13,6 s sur GitHub Actions, où RabbitMQ redémarre en 4 s) |
 | 6 | **Faux positifs** (30 min sans panne) | Voir 9.3 |
 
 Une panne du réseau et un arrêt de la machine ne se distinguent pas depuis le monitoring : les deux donnent `SILENT`.
@@ -690,17 +695,34 @@ Le z-score prévient avant la limite fixe, au prix de fausses alertes. Mesures e
 
 Coût du réglage retenu : le retour à `OK` après la fin d'une panne est plus lent (26 à 30 s au lieu de 5 à 24 s). Détails, comparaison simulation et Docker, et limites : `docs/tests/simulation_reglage.md` (script : `scripts/analysis/simulation_reglage.py`).
 
-##### 9.4. Limites
+##### 9.4. Performance du monitoring
+
+Le script `scripts/scenarios/perf_monitoring.py` publie des mesures directement dans `q.monitoring` à des débits croissants et relève le débit traité, le retard dans la file et le processeur utilisé. Mesures sur un serveur GitHub Actions (4 processeurs, 16 Go), une instance du monitoring :
+
+| Débit visé (mesures/s) | Débit traité | Retard en fin de palier | Processeur du conteneur | Verdict |
+|---|---|---|---|---|
+| 1600 | 1600 | 0 | 40 % | tient |
+| 3200 | 3200 | 0 | 76 % | tient |
+| 6400 | **3505** | 53 973 messages | 89 % | **sature** |
+| 9600 | **3497** | 56 550 messages | 88 % | **sature** |
+
+- **Capacité d'une instance : environ 3 500 mesures/s** (plateau net aux deux paliers saturés). Le goulot est un seul cœur de processeur : le service est monocœur, car il garde l'état de chaque machine en mémoire.
+- **Rien n'est perdu à la saturation** : le retard s'accumule dans la file durable et se résorbe en 11 à 12 s après l'arrêt de l'émission.
+- **Place dans la chaîne de capacités** : ingestion REST 550 à 670 mesures/s et stockage environ 380 mesures/s (tests de charge de ELQOURCHI Abdelhadi, sur un portable), monitoring environ 3 500 mesures/s : le monitoring n'est pas le goulot. À une mesure par machine et par seconde, une instance suffit pour environ 3 500 machines.
+- Les serveurs GitHub varient (le même débit de 1600 mesures/s a coûté 20 à 40 % d'un cœur selon l'exécution) : ce sont des ordres de grandeur. Analyse complète, limite de processeur à 0,25 et limites de la méthode : [`docs/tests/PERFORMANCE_MONITORING.md`](docs/tests/PERFORMANCE_MONITORING.md).
+
+##### 9.5. Limites
 
 - Le simulateur produit un bruit gaussien indépendant ; de vraies machines ont un bruit plus complexe.
-- Une seule instance du monitoring : à fort débit, c'est le goulot. Les messages portent `routing_key = machine_id`, ce qui permettrait de répartir les machines entre plusieurs instances (exchange de hachage cohérent), non implémenté.
+- Une instance du monitoring suffit à l'échelle du projet (environ 3 500 mesures/s) ; au-delà, c'est elle qui limiterait le système. Les messages portent `routing_key = machine_id`, ce qui permettrait de répartir les machines entre plusieurs instances (exchange de hachage cohérent), non implémenté.
 - Les mesures de fausses alertes reposent sur peu d'événements : seuls les ordres de grandeur sont fiables.
+- Les mesures de performance viennent de serveurs partagés dont la vitesse varie ; le monitoring y est mesuré seul, alors qu'en situation réelle il partage la machine avec les autres services.
 
 ---
 
-### Partie de l'étudiant 4 : dashboard, Docker Compose, supervision et test de bout en bout
+### Partie de ABEN Salma : dashboard, Docker Compose, supervision et test de bout en bout
 
-> À COMPLÉTER par l'étudiant 4, sur le modèle des autres parties. Points attendus :
+> À COMPLÉTER par ABEN Salma, sur le modèle des autres parties. Points attendus :
 
 - Tableau de bord : écrans (machines, détail, alertes, état du système), appels à la query-api, rafraîchissement.
 - Docker Compose : ordre de démarrage et healthchecks (voir [`docs/architecture.md`](docs/architecture.md)), volumes, redémarrage automatique.
@@ -715,6 +737,7 @@ Coût du réglage retenu : le retour à `OK` après la fin d'une panne est plus 
 maintenance-predictive/
 ├── docker-compose.yml            lancement de l'ensemble des services
 ├── .env.example                  modèle du fichier de configuration (à copier en .env)
+├── .github/workflows/experiences.yml   expériences sur GitHub Actions (scénarios de panne, performance)
 ├── services/                     un dossier par service, chacun avec son Dockerfile
 │   ├── machine-simulator/
 │   │   ├── simulator.py          machines simulées, modes de panne, API de pilotage (FastAPI)
@@ -764,12 +787,16 @@ maintenance-predictive/
 │   ├── contrat.md                formats des messages, exchanges et files
 │   ├── architecture.md           schémas d'architecture et de déploiement
 │   ├── pannes.md                 diagrammes de séquence des pannes, cas réel, mécanismes de 0 perte
-│   └── tests/                    résultats des scénarios de panne et étude de réglage (simulation_reglage.md)
+│   └── tests/                    résultats et analyses : index (README.md), scénarios de panne, étude de réglage,
+│                                 performance du monitoring (PERFORMANCE_MONITORING.md), tests de charge (ANALYSE.md)
 ├── scripts/
 │   ├── dev_env.ps1               charge le .env et pointe RabbitMQ et PostgreSQL sur localhost
-│   ├── scenarios/run_scenarios.py        scénarios de panne automatisés
+│   ├── requirements.txt          dépendances des scripts de test
+│   ├── scenarios/                run_scenarios.py (scénarios de panne), perf_monitoring.py (débit du monitoring)
 │   └── analysis/simulation_reglage.py    simulation du réglage de la détection
-├── tests/e2e/e2e_surchauffe.py   test de bout en bout
+├── tests/
+│   ├── e2e/e2e_surchauffe.py     test de bout en bout
+│   └── load/                     tests de charge Locust (locustfile.py, run_load.py, run_all.sh)
 └── tools/                        outils de développement : fake_measures.py (mesures de test envoyées
                                   directement dans RabbitMQ), dev_schema.sql (ancien schéma provisoire,
                                   remplacé par db/init.sql)
@@ -777,7 +804,7 @@ maintenance-predictive/
 
 ## Technologies
 
-Python et FastAPI (services), RabbitMQ (messagerie asynchrone), PostgreSQL (stockage), Docker et Docker Compose (déploiement), Nginx, HTML, JavaScript et Chart.js (interface), Prometheus et Grafana (supervision).
+Python et FastAPI (services), RabbitMQ (messagerie asynchrone), PostgreSQL (stockage), Docker et Docker Compose (déploiement), Nginx, HTML, JavaScript et Chart.js (interface), Prometheus et Grafana (supervision), Locust (tests de charge), GitHub Actions (expériences).
 
 ## Dépannage
 
@@ -794,9 +821,9 @@ Le projet est prévu pour une exécution locale. L'ingestion exige une clé d'AP
 
 ## Équipe
 
-| Membre | Responsabilités |
-|---|---|
-| nouhailaben123 | Simulateur, ingestion, alertes, dépôt GitHub |
-| Abdelhadi Elqourchi | Base de données, stockage, query-api |
-| Maryam Ben Driouiche | RabbitMQ, monitoring, scénarios de panne |
-| oizys19 (Salma Aben) | Dashboard, Docker Compose, Prometheus et Grafana, test de bout en bout |
+| Membre | Compte GitHub | Responsabilités |
+|---|---|---|
+| BENTALEB Nouhaila | nouhailaben123 | Simulateur, ingestion, alertes, dépôt GitHub |
+| ELQOURCHI Abdelhadi | abdelhadi5elqourchi | Base de données, stockage, query-api, tests de charge |
+| BEN DRIOUICHE Maryam | BEN-Maryam | RabbitMQ, monitoring, scénarios de panne, performance du monitoring |
+| ABEN Salma | oizys19 | Dashboard, Docker Compose, Prometheus et Grafana, test de bout en bout |

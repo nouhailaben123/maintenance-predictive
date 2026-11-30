@@ -1,6 +1,6 @@
 # Résultats expérimentaux et reproduction
 
-Partie de l'étudiante 3. Ce dossier contient les résultats des scénarios de panne et de l'étude de réglage du monitoring. Le fonctionnement des scénarios est décrit dans la partie 9 du README ; les diagrammes de séquence sont dans [`../pannes.md`](../pannes.md).
+Partie de BEN DRIOUICHE Maryam. Ce dossier contient les résultats des scénarios de panne et de l'étude de réglage du monitoring. Le fonctionnement des scénarios est décrit dans la partie 9 du README ; les diagrammes de séquence sont dans [`../pannes.md`](../pannes.md).
 
 ## Fichiers
 
@@ -19,7 +19,7 @@ Partie de l'étudiante 3. Ce dossier contient les résultats des scénarios de p
 | `ci-run2-a/` | Workflow GitHub Actions, exécution A : performance du monitoring jusqu'à saturation (1600 à 9600 mesures/s) ; plateau à environ 3 500 mesures/s ; scénarios 1 à 5 (1 essai) réussis | réglage retenu |
 | `ci-run3-b/` | Workflow GitHub Actions, exécution B : monitoring limité à 0,25 processeur, paliers 100 à 1600 mesures/s (limite non atteinte) ; scénarios 1 à 5 (1 essai) réussis | réglage retenu |
 | `PERFORMANCE_MONITORING.md` | Analyse de la performance du monitoring (méthode, tableaux, interprétation, place dans la chaîne de capacités, limites) | — |
-| `ANALYSE.md`, `RESULTATS.md`, `results/` | Partie de l'étudiant 2 : tests de charge Locust (100, 500 et 1000 mesures/s, 1 à 3 instances du stockage) : analyse, tableau et CSV bruts. Scripts dans `tests/load/` | — |
+| `ANALYSE.md`, `RESULTATS.md`, `results/` | Partie de ELQOURCHI Abdelhadi : tests de charge Locust (100, 500 et 1000 mesures/s, 1 à 3 instances du stockage) : analyse, tableau et CSV bruts. Scripts dans `tests/load/` | — |
 | `simulation_reglage.md` | Étude hors ligne de 16 réglages avec le vrai moteur, et comparaison avec les mesures Docker | — |
 | `scenarios_results.md` | Sortie brute du dernier lancement du script (écrasée à chaque exécution) : se référer aux fichiers `run*` | — |
 

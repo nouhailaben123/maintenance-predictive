@@ -1,6 +1,6 @@
 # Tolérance aux pannes : diagrammes et cas réel
 
-Partie de l'étudiante 3. Les schémas sont écrits en Mermaid. Les résultats chiffrés sont dans `docs/tests/` et résumés dans la partie 9 du README.
+Partie de BEN DRIOUICHE Maryam. Les schémas sont écrits en Mermaid. Les résultats chiffrés sont dans `docs/tests/` et résumés dans la partie 9 du README.
 
 ## 1. Arrêt du stockage (scénario 4a)
 
