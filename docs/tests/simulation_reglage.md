@@ -24,6 +24,10 @@ Dérive simulée : vibration +0,05 mm/s par seconde ; la limite fixe d'avertisse
 | 4,0 | 20 | 2 | 0,00 | 98 % | 25 s | 19,6 s |
 | 4,0 | 20 | 3 | 0,00 | 75 % | 31 s | 15,3 s |
 
+![Compromis du détecteur : fausses alertes par heure et dérive prévenue, 16 réglages](reglage_compromis.png)
+
+Graphique produit par `scripts/analysis/graphiques_reglage.py` à partir de ce tableau : le meilleur réglage est en haut à gauche (peu de fausses alertes, dérive toujours prévenue).
+
 ## Validité du modèle : comparaison avec les mesures réelles
 
 | Réglage | Simulation | Mesure réelle (Docker) |
@@ -53,6 +57,8 @@ Dérive simulée : vibration +0,05 mm/s par seconde ; la limite fixe d'avertisse
 | Ancien : Z 3,0, skip 10 (3 essais) | 25,5 s | 19,4 s | 58,5 s |
 | Z 3,5, skip 10 (3 essais, 1 raté) | 41,1 s (63 s pour le raté) | 8,3 à 23,6 s, −6,6 s pour le raté | 31,5 à 60,3 s |
 | **Z 3,5, skip 20 (3 essais)** | **19,2 s** (23,4 / 15,3 / 18,9) | **25,1 s** (21,1 / 32,7 / 21,4) | **71,6 s** (65,1 / 75,6 / 74,0) |
+
+![Avance de la détection sur la limite d'avertissement, mesurée sur Docker](reglage_avance.png)
 
 **Coût mesuré** : le retour à `OK` après la fin de la panne est plus lent (26,5 à 29,5 s au lieu de 5 à 24 s),
 car la référence contient encore la dérive pendant environ 40 s.
