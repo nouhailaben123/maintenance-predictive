@@ -1,6 +1,6 @@
 # Performance du monitoring-service : débit maximal d'une instance
 
-Partie de l'étudiante 3. Résultats bruts : `ci-run1/` (50 à 1600 mesures/s), `ci-run2-a/` (jusqu'à saturation), `ci-run3-b/` (limite de processeur de 0,25). Script : `scripts/scenarios/perf_monitoring.py`, lancé par le workflow `experiences.yml` (GitHub Actions).
+Partie de BEN DRIOUICHE Maryam. Résultats bruts : `ci-run1/` (50 à 1600 mesures/s), `ci-run2-a/` (jusqu'à saturation), `ci-run3-b/` (limite de processeur de 0,25). Script : `scripts/scenarios/perf_monitoring.py`, lancé par le workflow `experiences.yml` (GitHub Actions).
 
 ## Méthode
 
@@ -47,11 +47,11 @@ Partie de l'étudiante 3. Résultats bruts : `ci-run1/` (50 à 1600 mesures/s), 
 
 | Composant (une instance) | Capacité observée | Origine |
 |---|---|---|
-| Ingestion REST | 550 à 670 mesures/s | tests de charge de l'étudiant 2 (portable) |
-| Stockage PostgreSQL | environ 380 mesures/s | tests de charge de l'étudiant 2 (portable) |
+| Ingestion REST | 550 à 670 mesures/s | tests de charge de ELQOURCHI Abdelhadi (portable) |
+| Stockage PostgreSQL | environ 380 mesures/s | tests de charge de ELQOURCHI Abdelhadi (portable) |
 | **Monitoring** | **environ 3 500 mesures/s** | cette étude (serveur GitHub) |
 
-Le monitoring est de 5 à 9 fois au-dessus de l'ingestion et du stockage : il n'est pas le goulot du système, ce que confirme la file `q.monitoring` des tests de l'étudiant 2 (34 messages au plus). À une mesure par machine et par seconde, une instance suffit pour environ 3 500 machines ; le partitionnement par `machine_id` (plusieurs instances) n'est donc pas nécessaire à l'échelle du projet. Les mesures ne sont pas comparables en valeur absolue (autres machines), seul le classement l'est.
+Le monitoring est de 5 à 9 fois au-dessus de l'ingestion et du stockage : il n'est pas le goulot du système, ce que confirme la file `q.monitoring` des tests de ELQOURCHI Abdelhadi (34 messages au plus). À une mesure par machine et par seconde, une instance suffit pour environ 3 500 machines ; le partitionnement par `machine_id` (plusieurs instances) n'est donc pas nécessaire à l'échelle du projet. Les mesures ne sont pas comparables en valeur absolue (autres machines), seul le classement l'est.
 
 ## Limites
 
