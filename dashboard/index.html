@@ -185,7 +185,8 @@ const REASONS = {
 };
 const ALERT_TYPES = { temperature: "Température", vibration: "Vibration", power: "Consommation", rpm: "Vitesse", no_data: "Machine silencieuse" };
 const sevKey = s => /^crit/i.test(s || "") ? "CRIT" : "WARN";
-const reasonText = r => REASONS[r] || r;
+const ZSCORE = { temperature: "Température", vibration: "Vibration", power: "Consommation", rpm: "Vitesse" };
+const reasonText = r => { const z = /^(temperature|vibration|power|rpm)_zscore/.exec(r); return z ? ZSCORE[z[1]] + " anormale (écart statistique)" : (REASONS[r] || r); };
 const ageS = m => Math.max(0, Math.round((Date.now() - new Date(m.latest.timestamp)) / 1000));
 const seen = s => s > 86400 ? "aucune mesure reçue" : s < 60 ? `il y a ${s} s` : `il y a ${Math.round(s / 60)} min`;
 
