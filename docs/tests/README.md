@@ -18,6 +18,7 @@ Partie de BEN DRIOUICHE Maryam. Ce dossier contient les résultats des scénario
 | `ci-run1/` | Exécution n° 1 du workflow GitHub Actions (serveur ubuntu-latest, 4 processeurs, 16 Go) : 6 scénarios, 3 essais chacun, tous réussis ; performance du monitoring jusqu'à 1600 mesures/s (aucune saturation, borne basse) | `Z_WARN` 3,5, référence 20 (réglage retenu) |
 | `ci-run2-a/` | Workflow GitHub Actions, exécution A : performance du monitoring jusqu'à saturation (1600 à 9600 mesures/s) ; plateau à environ 3 500 mesures/s ; scénarios 1 à 5 (1 essai) réussis | réglage retenu |
 | `ci-run3-b/` | Workflow GitHub Actions, exécution B : monitoring limité à 0,25 processeur, paliers 100 à 1600 mesures/s (limite non atteinte) ; scénarios 1 à 5 (1 essai) réussis | réglage retenu |
+| `reglage_compromis.png`, `reglage_avance.png` | Graphiques de l'étude de réglage (générés par `scripts/analysis/graphiques_reglage.py`, qui demande `matplotlib`) : compromis fausses alertes et détection des 16 réglages ; avance de la détection mesurée sur Docker | — |
 | `PERFORMANCE_MONITORING.md` | Analyse de la performance du monitoring (méthode, tableaux, interprétation, place dans la chaîne de capacités, limites) | — |
 | `ANALYSE.md`, `RESULTATS.md`, `results/` | Partie de ELQOURCHI Abdelhadi : tests de charge Locust (100, 500 et 1000 mesures/s, 1 à 3 instances du stockage) : analyse, tableau et CSV bruts. Scripts dans `tests/load/` | — |
 | `simulation_reglage.md` | Étude hors ligne de 16 réglages avec le vrai moteur, et comparaison avec les mesures Docker | — |
