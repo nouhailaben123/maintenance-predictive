@@ -1,0 +1,8 @@
+Serveur GitHub Actions : ubuntu-latest
+Commit : 037ebbd393efadc371c50311b2f3cc04a9f3503f
+Processeurs : 4
+               total        used        free      shared  buff/cache   available
+Mem:           15700        1496       10292          95        4343       14203
+Swap:              0           0           0
+Docker 29.4.2
+Linux ip-10-0-131-244 7.0.0-1018-aws #19-Ubuntu SMP PREEMPT Tue Nov 10 20:30:58 UTC 2026 x86_64 GNU/Linux

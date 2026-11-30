@@ -8,3 +8,4 @@ pgdata/
 venv/
 .pytest_cache/
 .venv-load/
+docs/tests/ci-run*/journaux-services.txt

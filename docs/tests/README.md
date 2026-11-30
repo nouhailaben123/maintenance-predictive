@@ -16,6 +16,9 @@ Partie de l'étudiante 3. Ce dossier contient les résultats des scénarios de p
 | `run8_derive_z35_skip20.md` | Scénario 2 : dérive prévenue 3 fois sur 3 (29/11) | `Z_WARN` 3,5, référence 20 (réglage retenu) |
 | `run9_faux_positifs_z35_skip20.md` | Scénario 6 : 1 fausse alerte du détecteur ; mesure entachée d'un arrêt du système de 30 s (29/11) | `Z_WARN` 3,5, référence 20 |
 | `ci-run1/` | Exécution n° 1 du workflow GitHub Actions (serveur ubuntu-latest, 4 processeurs, 16 Go) : 6 scénarios, 3 essais chacun, tous réussis ; performance du monitoring jusqu'à 1600 mesures/s (aucune saturation, borne basse) | `Z_WARN` 3,5, référence 20 (réglage retenu) |
+| `ci-run2-a/` | Workflow GitHub Actions, exécution A : performance du monitoring jusqu'à saturation (1600 à 9600 mesures/s) ; plateau à environ 3 500 mesures/s ; scénarios 1 à 5 (1 essai) réussis | réglage retenu |
+| `ci-run3-b/` | Workflow GitHub Actions, exécution B : monitoring limité à 0,25 processeur, paliers 100 à 1600 mesures/s (limite non atteinte) ; scénarios 1 à 5 (1 essai) réussis | réglage retenu |
+| `PERFORMANCE_MONITORING.md` | Analyse de la performance du monitoring (méthode, tableaux, interprétation, place dans la chaîne de capacités, limites) | — |
 | `ANALYSE.md`, `RESULTATS.md`, `results/` | Partie de l'étudiant 2 : tests de charge Locust (100, 500 et 1000 mesures/s, 1 à 3 instances du stockage) : analyse, tableau et CSV bruts. Scripts dans `tests/load/` | — |
 | `simulation_reglage.md` | Étude hors ligne de 16 réglages avec le vrai moteur, et comparaison avec les mesures Docker | — |
 | `scenarios_results.md` | Sortie brute du dernier lancement du script (écrasée à chaque exécution) : se référer aux fichiers `run*` | — |
