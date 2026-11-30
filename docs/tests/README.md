@@ -15,6 +15,8 @@ Partie de l'étudiante 3. Ce dossier contient les résultats des scénarios de p
 | `run7_derive_z35.md` | Scénario 2 avec `Z_WARN` 3,5 : dérive prévenue 2 fois sur 3 (29/11) | `Z_WARN` 3,5, référence 10 |
 | `run8_derive_z35_skip20.md` | Scénario 2 : dérive prévenue 3 fois sur 3 (29/11) | `Z_WARN` 3,5, référence 20 (réglage retenu) |
 | `run9_faux_positifs_z35_skip20.md` | Scénario 6 : 1 fausse alerte du détecteur ; mesure entachée d'un arrêt du système de 30 s (29/11) | `Z_WARN` 3,5, référence 20 |
+| `ci-run1/` | Exécution n° 1 du workflow GitHub Actions (serveur ubuntu-latest, 4 processeurs, 16 Go) : 6 scénarios, 3 essais chacun, tous réussis ; performance du monitoring jusqu'à 1600 mesures/s (aucune saturation, borne basse) | `Z_WARN` 3,5, référence 20 (réglage retenu) |
+| `ANALYSE.md`, `RESULTATS.md`, `results/` | Partie de l'étudiant 2 : tests de charge Locust (100, 500 et 1000 mesures/s, 1 à 3 instances du stockage) : analyse, tableau et CSV bruts. Scripts dans `tests/load/` | — |
 | `simulation_reglage.md` | Étude hors ligne de 16 réglages avec le vrai moteur, et comparaison avec les mesures Docker | — |
 | `scenarios_results.md` | Sortie brute du dernier lancement du script (écrasée à chaque exécution) : se référer aux fichiers `run*` | — |
 
