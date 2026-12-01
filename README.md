@@ -4,13 +4,14 @@ Cette partie couvre trois services : `machine-simulator`, `ingestion-service` et
 
 ## Sommaire de cette partie
 
-1. Vue d'ensemble
-2. Lancement et configuration
-3. Machine Simulator
-4. Ingestion Service
-5. Alert Service
-6. Tests
-7. Scénarios de démonstration
+1. [Architecture](#architecture)
+2. [Prérequis](#prérequis)
+3. [Installation et lancement](#installation-et-lancement)
+4. [Configuration](#configuration)
+5. [Utilisation](#utilisation)
+6. [Tests](#tests)
+7. [Documentation détaillée par service](#documentation-détaillée-par-service)
+8. [Structure du dépôt](#structure-du-dépôt), [Technologies](#technologies), [Dépannage](#dépannage), [Sécurité](#sécurité-environnement-de-démonstration), [Équipe](#équipe)
 
 ---
 
