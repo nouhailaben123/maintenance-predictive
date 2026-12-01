@@ -1,170 +1,48 @@
-# maintenance-predictive
+### Partie de BENTALEB Nouhaila : Entrée des données et alertes
 
-Plateforme distribuée de **maintenance prédictive** de machines industrielles (Projet 3 du module *Systèmes Répartis et Distribués*, 2026).
+Cette partie couvre trois services : `machine-simulator`, `ingestion-service` et `alert-service`, ainsi que leurs tests et les scénarios de démonstration.
 
-Des machines simulées envoient leurs mesures (température, vibration, consommation électrique, vitesse de rotation). Le système les stocke, calcule un **score de santé** par machine, déclenche des **alertes** et affiche l'état des machines et du système dans un tableau de bord. Chaque service tourne dans son propre conteneur Docker et communique par REST ou par RabbitMQ.
+## Sommaire de cette partie
 
-## Sommaire
-
-1. [Architecture](#architecture)
-2. [Prérequis](#prérequis)
-3. [Installation et lancement](#installation-et-lancement)
-4. [Configuration](#configuration)
-5. [Utilisation](#utilisation)
-6. [Tests](#tests)
-7. [Documentation détaillée par service](#documentation-détaillée-par-service)
-8. [Structure du dépôt](#structure-du-dépôt), [Technologies](#technologies), [Dépannage](#dépannage), [Sécurité](#sécurité-environnement-de-démonstration), [Équipe](#équipe)
-
-## Architecture
-
-```mermaid
-flowchart LR
-  SIM[machine-simulator] -->|REST| ING[ingestion-service]
-  ING -->|AMQP| MF((measures.fanout))
-  MF --> QS[q.storage] --> STO[storage-service]
-  MF --> QM[q.monitoring] --> MON[monitoring-service]
-  MON --> HF((health.fanout))
-  HF --> QA[q.alerts] --> ALE[alert-service]
-  HF --> QH[q.health.store] --> STO
-  STO --> PG[(PostgreSQL)]
-  ALE --> PG
-  PG --> API[query-api]
-  API -->|REST| DASH[dashboard]
-```
-
-| Service | Rôle | Port |
-|---|---|---|
-| `machine-simulator` | Simule les machines ; permet d'injecter des pannes | 8001 |
-| `ingestion-service` | Valide les mesures reçues en REST et les publie dans RabbitMQ | 8000 |
-| `rabbitmq` | Messagerie : exchanges `measures.fanout` et `health.fanout`, file des messages invalides `q.dead` | 5672, 15672 (interface web) |
-| `monitoring-service` | Garde une fenêtre glissante par machine, calcule le score de santé, publie des événements de santé | 9102 (métriques, interne) |
-| `storage-service` | Enregistre les mesures et les scores dans PostgreSQL | - |
-| `alert-service` | Crée une alerte au changement d'état, la résout au retour à la normale | - |
-| `postgres` | Base de données | 5432 |
-| `query-api` | API de lecture seule pour le tableau de bord | 8002 |
-| `dashboard` | Interface web (HTML, JavaScript, Chart.js) servie par Nginx | 8080 |
-| `prometheus` | Collecte les métriques du monitoring et de RabbitMQ | 9090 |
-| `grafana` | Tableau de bord « État du système » | 3000 |
-
-Les formats des messages, les noms des exchanges et des files sont décrits dans [`docs/contrat.md`](docs/contrat.md). Les schémas d'architecture et de déploiement détaillés sont dans [`docs/architecture.md`](docs/architecture.md).
-
-## Prérequis
-
-- **Docker Desktop** (avec Docker Compose v2), démarré
-- **Git**
-- **Python 3.12 ou plus récent** (seulement pour les tests de bout en bout, les tests unitaires et les scénarios de panne)
-- Environ 3 Go d'espace disque pour les images
-- Une connexion Internet au premier lancement (téléchargement des images)
-
-## Installation et lancement
-
-Dans PowerShell (Windows) :
-
-```powershell
-git clone https://github.com/nouhailaben123/maintenance-predictive.git
-cd maintenance-predictive
-copy .env.example .env
-docker compose up -d --build
-docker compose ps
-```
-
-Dans un terminal bash (Linux, macOS) : remplacer `copy .env.example .env` par `cp .env.example .env`.
-
-Le premier lancement télécharge et construit les images : comptez plusieurs minutes. Quand tout est prêt, `postgres` et `rabbitmq` sont `healthy`, `rabbitmq-init` est `Exited (0)` (il crée les exchanges et les files, puis s'arrête) et les autres services sont `Up`.
-
-La base PostgreSQL est créée automatiquement au premier démarrage à partir de `db/init.sql`.
-
-## Configuration
-
-Le fichier `.env` (copié depuis `.env.example`) contient les identifiants lus par `docker-compose.yml` :
-
-| Variable | Rôle | Valeur par défaut |
-|---|---|---|
-| `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | Compte RabbitMQ | `admin`, `admin123` |
-| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Compte et base PostgreSQL | `admin`, `admin123`, `maintenance` |
-| `API_KEY` | Clé exigée par l'ingestion (en-tête `X-API-Key`) | `dev-key` |
-| `GRAFANA_PASSWORD` | Mot de passe de Grafana (facultatif) | `admin` |
-
-Ces valeurs ne conviennent qu'à une démonstration locale : modifiez-les avant tout autre usage. Le fichier `.env` n'est jamais envoyé sur GitHub. Si vous changez un mot de passe après un premier démarrage, il faut recréer le volume concerné (voir Dépannage). Les variables propres à chaque service (seuils, délais, ports) sont décrites dans sa partie, plus bas.
-
-## Utilisation
-
-| Adresse | Contenu |
-|---|---|
-| http://localhost:8080 | Tableau de bord : machines, détail avec courbes, alertes |
-| http://localhost:3000 | Grafana, tableau « État du système » (utilisateur `admin`, mot de passe `admin` par défaut, ou la variable `GRAFANA_PASSWORD` du `.env`) |
-| http://localhost:9090/targets | Prometheus : état des sources de métriques |
-| http://localhost:15672 | Interface de RabbitMQ (identifiants `RABBITMQ_USER` et `RABBITMQ_PASSWORD` du `.env`) |
-| http://localhost:8002/docs | Documentation de la query-api |
-| http://localhost:8001/docs | Documentation du simulateur |
-| http://localhost:8000/docs | Documentation de l'ingestion |
-
-### Provoquer une panne
-
-Le simulateur pilote les machines `M-01`, `M-02` et `M-03`. Les modes sont `normal`, `idle`, `overheat`, `vibration_drift`, `stopped` et `sensor_cut`.
-
-```powershell
-# Surchauffe de M-01 : la carte passe à l'orange ou au rouge et une alerte apparaît
-curl.exe -X POST http://localhost:8001/machines/M-01/mode/overheat
-
-# Retour à la normale
-curl.exe -X POST http://localhost:8001/machines/M-01/resume
-```
-
-Sous bash, utiliser `curl -s` à la place de `curl.exe`.
-
-`stopped` et `sensor_cut` font cesser les mesures : la machine devient « Silencieuse » après environ 15 secondes. `vibration_drift` simule une dérive progressive de la vibration.
-
-### Arrêter
-
-```powershell
-docker compose down
-```
-
-Les données de PostgreSQL et de RabbitMQ sont conservées dans des volumes. N'utilisez pas `docker compose down -v` sauf si vous voulez tout effacer : sur certaines machines, RabbitMQ refuse ensuite de redémarrer (voir Dépannage).
-
-## Tests
-
-| Type | Commande | Détail |
-|---|---|---|
-| Tests unitaires de l'ingestion et des alertes | `python -m pytest -v` dans le dossier du service | Partie 6 |
-| Tests unitaires du monitoring (14 tests) | `pytest` dans `services\monitoring-service` | Partie 8.7 |
-| Tests unitaires du stockage (12 tests) et de la query-api (17 tests) | `python -m pytest -v` dans `services\storage-service`, puis `services\query-api` | Partie de ELQOURCHI Abdelhadi ; résultats dans `docs/tests/pytest_storage.txt` et `docs/tests/pytest_query_api.txt` |
-| Test de bout en bout | `python tests/e2e/e2e_surchauffe.py` (les services doivent tourner) | Injecte une surchauffe, vérifie le changement d'état, l'alerte, le retour à la normale |
-| Scénarios de panne | `python scripts/scenarios/run_scenarios.py --runs 3` | Partie 9 ; résultats dans `docs/tests/` |
-| Performance du monitoring (débit maximal d'une instance) | `python scripts/scenarios/perf_monitoring.py` | Partie 9.4 ; analyse dans [`docs/tests/PERFORMANCE_MONITORING.md`](docs/tests/PERFORMANCE_MONITORING.md) |
-| Tests de charge (Locust) | `bash tests/load/run_all.sh` (environ 12 minutes) | Ingestion et stockage, de 100 à 1000 mesures/s ; analyse dans [`docs/tests/ANALYSE.md`](docs/tests/ANALYSE.md) |
-| Expériences sans solliciter son poste | Onglet **Actions** du dépôt, workflow « Expériences » | Partie 9.1 ; GitHub Actions |
-
-Le test de bout en bout affiche une ligne par contrôle et les délais mesurés. L'index de tous les résultats et la manière de les reproduire sont dans [`docs/tests/README.md`](docs/tests/README.md). Les scénarios de panne (arrêt du stockage, arrêt du monitoring, RabbitMQ coupé, message invalide, fausses alertes) et leurs résultats chiffrés sont détaillés dans la partie 9 ; les diagrammes de séquence sont dans [`docs/pannes.md`](docs/pannes.md).
-
-## Documentation détaillée par service
-
-Chaque partie décrit le fonctionnement, les variables d'environnement, les choix de conception et le lancement en local sans Docker du ou des services concernés.
-
-### Partie de BENTALEB Nouhaila : entrée des données et alertes
-
-Partie de BENTALEB Nouhaila : `machine-simulator`, `ingestion-service` et `alert-service`.
+1. Vue d'ensemble
+2. Lancement et configuration
+3. Machine Simulator
+4. Ingestion Service
+5. Alert Service
+6. Tests
+7. Scénarios de démonstration
 
 ---
 
-#### 1. Architecture du système
+## 1. Vue d'ensemble
+
+### Architecture
 
 ```text
 machine-simulator --REST--> ingestion-service --AMQP--> measures.fanout --> (stockage, monitoring)
 
-                  (monitoring) --> health.fanout --> q.alerts --> alert-service --> table alerts
+                   (monitoring) --> health.fanout --> q.alerts --> alert-service --> table alerts
 ```
 
-Le format des messages est fixé dans `docs/contrat.md`. Le lancement de l'ensemble de la plateforme est décrit plus haut (« Installation et lancement »). Les scénarios de panne sont décrits dans la partie de BEN DRIOUICHE Maryam (sections 7 à 9).
+### Services concernés
+
+| Service | Rôle | Port |
+|:---|:---|:---:|
+| `machine-simulator` | Génère les mesures des machines et injecte des pannes sur ordre. | 8001 |
+| `ingestion-service` | Valide les mesures et les publie dans RabbitMQ. | 8000 |
+| `alert-service` | Transforme les événements de santé en alertes. | Aucun |
+
+Le format des messages est fixé dans `docs/contrat.md`.
+
+Les scénarios d'arrêt du stockage, d'arrêt du monitoring et de message invalide sont décrits dans la partie de BEN DRIOUICHE Maryam (sections 7 à 9).
 
 ---
 
-#### 2. Lancement partiel, journaux et variables d'environnement
+## 2. Lancement et configuration
 
-Pour démarrer **toute** la plateforme, voir « Installation et lancement » en haut de ce document. Les commandes ci-dessous ne démarrent que les services de cette partie.
+Pour démarrer **toute la plateforme**, voir « Installation et lancement » en haut de ce document. Les commandes ci-dessous ne démarrent que les services de cette partie.
 
-##### 2.1. Configuration et démarrage
+### 2.1. Démarrage partiel
 
 ```powershell
 copy .env.example .env
@@ -174,11 +52,12 @@ docker compose up -d --build rabbitmq rabbitmq-init postgres ingestion-service m
 docker compose ps
 ```
 
-RabbitMQ et PostgreSQL doivent être `healthy` et `rabbitmq-init` doit afficher `Exited (0)`.
+**Résultat attendu :**
 
-##### 2.2. Consulter les journaux
+- RabbitMQ et PostgreSQL doivent être `healthy`.
+- `rabbitmq-init` doit afficher `Exited (0)`.
 
-Pour voir les journaux des services :
+### 2.2. Consulter les journaux
 
 ```powershell
 docker compose logs -f machine-simulator
@@ -186,64 +65,64 @@ docker compose logs -f machine-simulator
 docker compose logs -f alert-service
 ```
 
-##### 2.3. Variables d'environnement
+### 2.3. Variables du fichier `.env`
 
-Les variables lues depuis le fichier `.env` sont :
-
-- `RABBITMQ_USER`
-- `RABBITMQ_PASSWORD`
-- `POSTGRES_USER`
-- `POSTGRES_PASSWORD`
-- `POSTGRES_DB`
-- `API_KEY`
+| Variable | Utilisée par |
+|:---|:---|
+| `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | Ingestion et alertes |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Alertes |
+| `API_KEY` | Ingestion et simulateur |
 
 ---
 
-#### 3. Machine Simulator
+## 3. Machine Simulator
 
-##### 3.1. Présentation
+Le `machine-simulator` simule des machines industrielles (`M-01`, `M-02`, `M-03` par défaut).
 
-Le `machine-simulator` simule des machines industrielles (M-01, M-02, M-03 par défaut).
+Chaque machine tourne dans son propre thread, avec son compteur `seq`, et envoie une mesure par seconde à l'ingestion. L'état de chaque machine se pilote par une petite API.
 
-Chaque machine tourne dans son propre thread, avec son compteur `seq`, et envoie une mesure par seconde à l'ingestion.
+### Informations générales
 
-L'état de chaque machine se pilote par une petite API.
+| Propriété | Valeur |
+|:---|:---|
+| **Port** | `8001` |
+| **Documentation interactive** | [http://localhost:8001/docs](http://localhost:8001/docs) |
 
-**Port :** 8001
-
-**Documentation interactive :** http://localhost:8001/docs
-
-##### 3.2. Variables d'environnement
+### 3.1. Variables d'environnement
 
 | Variable | Rôle | Défaut |
-|---|---|---|
+|:---|:---|:---|
 | `INGESTION_URL` | Adresse de l'ingestion (dans Docker : `http://ingestion-service:8000`) | `http://localhost:8000` |
 | `API_KEY` | Clé envoyée dans l'en-tête `X-API-Key` | `dev-key` |
-| `MACHINES` | Liste des machines, séparées par des virgules | `M-01,M-02,M-03` |
+| `MACHINES` | Machines, séparées par des virgules | `M-01,M-02,M-03` |
 | `INTERVAL_S` | Secondes entre deux mesures d'une machine | `1.0` |
 
-##### 3.3. API de pilotage
+### 3.2. API de pilotage
 
 | Méthode | Route | Effet |
-|---|---|---|
-| GET | `/machines` | Mode et dernier seq de chaque machine |
-| POST | `/machines/{id}/mode/{mode}` | Change le mode d'une machine (404 si machine inconnue, 400 si mode invalide) |
-| POST | `/machines/{id}/resume` | Retour au mode normal |
+|:---:|:---|:---|
+| GET | `/machines` | Mode et dernier `seq` de chaque machine |
+| POST | `/machines/{id}/mode/{mode}` | Change le mode d'une machine |
+| POST | `/machines/{id}/resume` | Retour au mode `normal` |
 
-##### 3.4. Modes de simulation
+**Codes d'erreur :**
+- `404` : machine inconnue.
+- `400` : mode invalide.
+
+### 3.3. Modes de simulation
 
 | Mode | Comportement |
-|---|---|
-| `normal` | Valeurs gaussiennes autour de 70 °C, 3,5 mm/s, 22 kW, 2980 tr/min |
-| `idle` | Machine déclarée en veille (`status=idle`), puissance basse, 0 tr/min |
-| `overheat` | La température monte de 1,5 °C par mesure, jusqu'à +45 °C : franchit la limite warn puis crit |
-| `vibration_drift` | La vibration monte de 0,05 mm/s par mesure (dérive lente) |
-| `stopped` | La machine cesse d'émettre |
-| `sensor_cut` | Le capteur est coupé : la machine cesse d'émettre |
+|:---|:---|
+| `normal` | Valeurs autour de 70 °C, 3,5 mm/s, 22 kW, 2980 tr/min. |
+| `idle` | Machine en veille : puissance basse, 0 tr/min. |
+| `overheat` | La température monte de 1,5 °C par mesure, jusqu'à +45 °C (franchit warn puis crit). |
+| `vibration_drift` | La vibration monte de 0,05 mm/s par mesure (dérive lente). |
+| `stopped` | La machine cesse d'émettre. |
+| `sensor_cut` | Capteur coupé : la machine cesse d'émettre. |
 
-Relancer un mode sur une machine déjà dans ce mode remet sa progression à zéro.
+**Remarque :** relancer un mode sur une machine déjà dans ce mode remet sa progression à zéro.
 
-##### 3.5. Exemples d'utilisation de l'API
+### 3.4. Exemples d'utilisation
 
 ```powershell
 curl.exe localhost:8001/machines
@@ -253,14 +132,18 @@ curl.exe -X POST localhost:8001/machines/M-02/mode/overheat
 curl.exe -X POST localhost:8001/machines/M-02/resume
 ```
 
-##### 3.6. Fiabilité du côté client
+### 3.5. Fiabilité du côté client
 
-- `message_id` (UUID) est généré par le simulateur, jamais par l'ingestion.
-- Après une erreur réseau ou une réponse 5xx, la même mesure (même `message_id`, même `seq`) est renvoyée avec un backoff exponentiel de 0,5 s à 10 s. Il n'y a donc ni trou dans les seq ni doublon à cause d'une panne.
-- Une réponse 4xx (clé invalide, format refusé) n'est pas renvoyée.
-- Pendant un arrêt (`stopped`, `sensor_cut`), `seq` n'avance pas : il n'y a pas de trou artificiel après la reprise.
+| Situation | Comportement |
+|:---|:---|
+| Identifiant d'une mesure | `message_id` (UUID) généré par le simulateur, jamais par l'ingestion. |
+| Erreur réseau ou réponse 5xx | La **même mesure** (même `message_id`, même `seq`) est renvoyée avec un backoff de 0,5 s à 10 s. |
+| Réponse 4xx (clé invalide, format refusé) | Pas de nouvel envoi : il échouerait de la même façon. |
+| Machine arrêtée (`stopped`, `sensor_cut`) | `seq` n'avance pas : pas de trou artificiel à la reprise. |
 
-##### 3.7. Lancer en local, sans Docker
+**Résultat :** une panne ne crée ni trou dans les `seq`, ni doublon.
+
+### 3.6. Lancer en local, sans Docker
 
 ```powershell
 cd services\machine-simulator
@@ -276,45 +159,46 @@ uvicorn simulator:app --port 8001
 
 ---
 
-#### 4. Ingestion Service
+## 4. Ingestion Service
 
-##### 4.1. Présentation
+L'`ingestion-service` est la porte d'entrée du système. Il valide les mesures reçues en REST, les publie dans l'exchange `measures.fanout` de RabbitMQ et ne répond « accepté » qu'après la confirmation du broker.
 
-Porte d'entrée du système. Valide les mesures reçues en REST, les publie dans l'exchange `measures.fanout` de RabbitMQ et ne répond « accepté » qu'après la confirmation du broker.
+### Informations générales
 
-**Port :** 8000
+| Propriété | Valeur |
+|:---|:---|
+| **Port** | `8000` |
+| **Documentation interactive** | [http://localhost:8000/docs](http://localhost:8000/docs) |
 
-**Documentation interactive :** http://localhost:8000/docs
-
-##### 4.2. Variables d'environnement
+### 4.1. Variables d'environnement
 
 | Variable | Rôle | Défaut |
-|---|---|---|
-| `RABBITMQ_URL` | Adresse du broker (dans Docker : `amqp://user:mdp@rabbitmq:5672/`) | `amqp://admin:admin123@localhost:5672/` |
+|:---|:---|:---|
+| `RABBITMQ_URL` | Adresse du broker | `amqp://admin:admin123@localhost:5672/` |
 | `API_KEY` | Clé attendue dans l'en-tête `X-API-Key` | `dev-key` |
 
 **Important :** dans Docker, l'hôte est `rabbitmq` (nom du service), jamais `localhost`.
 
-##### 4.3. Routes API
+### 4.2. Routes API
 
-| Méthode | Route | Rôle | Réponses |
-|---|---|---|---|
-| POST | `/measures` | Envoyer une mesure | 202, 401, 422, 503 |
-| POST | `/measures/batch` | Envoyer de 1 à 500 mesures (`{"measures": [...]}`) | Mêmes codes |
-| GET | `/health` | État du service | 200 |
+| Méthode | Route | Rôle |
+|:---:|:---|:---|
+| POST | `/measures` | Envoyer une mesure. |
+| POST | `/measures/batch` | Envoyer de 1 à 500 mesures (`{"measures": [...]}`). |
+| GET | `/health` | État du service. |
 
-###### Signification des codes HTTP
+### 4.3. Codes de réponse HTTP
 
 | Code | Signification |
-|---|---|
-| 202 | Mesure publiée et confirmée par RabbitMQ |
-| 401 | Clé d'API absente ou invalide |
-| 422 | Format invalide (champ manquant, statut inconnu, seq négatif, timestamp sans fuseau) |
-| 503 | RabbitMQ indisponible : le client doit réessayer |
+|:---:|:---|
+| `202` | Mesure publiée et confirmée par RabbitMQ. |
+| `401` | Clé d'API absente ou invalide. |
+| `422` | Format invalide : champ manquant, statut inconnu, `seq` négatif, `timestamp` sans fuseau. |
+| `503` | RabbitMQ indisponible : le client doit réessayer. |
 
-##### 4.4. Exemple d'envoi d'une mesure
+### 4.4. Exemple d'envoi d'une mesure
 
-Créer un fichier `m.json` :
+**Étape 1 : créer le fichier `m.json`**
 
 ```powershell
 @'
@@ -324,24 +208,27 @@ Créer un fichier `m.json` :
 '@ | Out-File -Encoding ascii m.json
 ```
 
-Envoyer la mesure :
+**Étape 2 : envoyer la mesure**
 
 ```powershell
 curl.exe -i -X POST localhost:8000/measures -H "X-API-Key: dev-key" -H "Content-Type: application/json" --data-binary "@m.json"
 ```
 
-##### 4.5. Choix de conception
+### 4.5. Choix de conception
 
-- **Publisher confirms :** le canal est ouvert avec `publisher_confirms=True`. Le 202 n'est renvoyé qu'après la confirmation, donc aucune mesure n'est acceptée puis perdue.
-- **Timeouts :** 3 s pour la connexion et 5 s par publication, afin de toujours répondre 503 plutôt que de rester bloqué. Après une erreur, la connexion est réinitialisée et recréée à la requête suivante.
-- **Démarrage tolérant :** le service démarre même si RabbitMQ est arrêté, et se connecte à la première requête.
-- **Validation Pydantic :** timestamp doit contenir un fuseau (`AwareDatetime`). Une mesure invalide est refusée en 422 et n'entre jamais dans RabbitMQ.
-- **Messages persistants :** `delivery_mode=2`, `message_id` repris sans modification.
-- **Clé d'API :** comparée en temps constant (`secrets.compare_digest`).
-- **Routing key :** `routing_key = machine_id` : sans effet sur un exchange fanout, prépare un éventuel partitionnement par machine.
-- Si un lot échoue en cours de route, le client renvoie tout le lot avec les mêmes `message_id` ; le stockage absorbe les doublons par `ON CONFLICT DO NOTHING`.
+| Sujet | Choix | Raison |
+|:---|:---|:---|
+| Fiabilité | Publisher confirms (`publisher_confirms=True`) | Le 202 n'est renvoyé qu'après la confirmation du broker : aucune mesure acceptée puis perdue. |
+| Délais | 3 s pour la connexion, 5 s par publication | Répondre 503 plutôt que de rester bloqué ; la connexion est réinitialisée après une erreur. |
+| Démarrage | Connexion à la première requête | Le service démarre même si RabbitMQ est arrêté. |
+| Validation | Pydantic, `timestamp` avec fuseau (`AwareDatetime`) | Une mesure invalide est refusée en 422 et n'entre jamais dans RabbitMQ. |
+| Messages | Persistants (`delivery_mode=2`), `message_id` conservé | Les messages survivent à un redémarrage du broker. |
+| Sécurité | Clé d'API comparée en temps constant (`secrets.compare_digest`) | Résiste aux attaques par mesure du temps de réponse. |
+| Partitionnement | `routing_key = machine_id` | Sans effet sur un fanout ; prépare un partitionnement par machine. |
 
-##### 4.6. Lancer en local, sans Docker
+Si un lot échoue en cours de route, le client renvoie tout le lot avec les mêmes `message_id` ; le stockage absorbe les doublons par `ON CONFLICT DO NOTHING`.
+
+### 4.6. Lancer en local, sans Docker
 
 ```powershell
 cd services\ingestion-service
@@ -357,59 +244,104 @@ uvicorn main:app --port 8000
 
 ---
 
-#### 5. Alert Service
+## 5. Alert Service
 
-##### 5.1. Présentation
-
-Consomme les événements de santé de la file `q.alerts` (publiés par le monitoring) et gère la table `alerts` de PostgreSQL.
+L'`alert-service` consomme les événements de santé de la file `q.alerts` (publiés par le monitoring) et gère la table `alerts` de PostgreSQL.
 
 La notification est simulée par un message dans les journaux.
 
-Le monitoring publie un événement par machine toutes les 5 secondes, donc le même état arrive répété. Le service n'alerte qu'au changement d'état.
+Le monitoring publie un événement par machine toutes les 5 secondes, donc le même état arrive répété. Le service n'alerte donc **qu'au changement d'état**.
 
-##### 5.2. Variables d'environnement
+### 5.1. Variables d'environnement
 
 | Variable | Rôle | Défaut |
-|---|---|---|
+|:---|:---|:---|
 | `RABBITMQ_URL` | Adresse du broker | `amqp://admin:admin123@localhost:5672/` |
 | `POSTGRES_HOST`, `POSTGRES_PORT` | Serveur PostgreSQL | `localhost`, `5432` |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Accès à la base | `admin`, `admin123`, `maintenance` |
-| `COOLDOWN_SEC` | Une alerte résolue depuis moins de N secondes est rouverte au lieu d'en créer une autre | `30` |
-| `MIN_WARN_SEC` | Durée minimale d'un WARN avant d'ouvrir une alerte (filtre les pics isolés) | `8` |
+| `COOLDOWN_SEC` | Une alerte résolue depuis moins de N secondes est rouverte au lieu d'en créer une autre. | `30` |
+| `MIN_WARN_SEC` | Durée minimale d'un `WARN` avant d'ouvrir une alerte (filtre les pics isolés). | `8` |
 
-##### 5.3. Règles de décision
+### 5.2. Règles de décision
 
 | Événement reçu | Action |
-|---|---|
-| Même état que le précédent (battement) | Ignoré |
-| WARN ou CRIT | Ouvre une alerte active, ou change sa sévérité si elle existe déjà |
-| WARN qui dure moins de `MIN_WARN_SEC` secondes | Aucune alerte |
-| WARN sans raison (`reasons` vide) | Aucune alerte (suite d'un incident) |
-| CRIT ou SILENT | Alerte immédiate, sans filtre de durée |
-| SILENT | Ouvre une alerte de type `no_data` |
-| OK | Résout toutes les alertes actives de la machine |
-| Reprise après SILENT | Résout l'alerte `no_data` |
-| Alerte résolue depuis moins de `COOLDOWN_SEC` secondes | Rouverte, sans nouvelle notification |
+|:---|:---|
+| Même état que le précédent (battement) | Ignoré, sans accès à la base. |
+| `WARN` ou `CRIT` | Ouvre une alerte active, ou change la sévérité de l'alerte existante. |
+| `WARN` de moins de `MIN_WARN_SEC` secondes | Aucune alerte. |
+| `WARN` sans raison (`reasons` vide) | Aucune alerte (suite d'un incident). |
+| `CRIT` | Alerte immédiate, sans filtre de durée. |
+| `SILENT` | Ouvre immédiatement une alerte de type `no_data`. |
+| `OK` | Résout toutes les alertes actives de la machine. |
+| Reprise après `SILENT` | Résout l'alerte `no_data`. |
+| Alerte résolue depuis moins de `COOLDOWN_SEC` | Rouverte, sans nouvelle notification. |
 
-Le type d'alerte est déduit du préfixe de `reasons[0]` (`temperature_crit` donne `temperature`, `vibration_zscore>3` donne `vibration`, `no_data>15s` donne `no_data`).
+**Déduction du type d'alerte à partir de `reasons[0]` :**
 
-Une machine qui reçoit un état `declared_idle` ou `declared_stopped` n'est pas en alerte (état OK côté monitoring).
+| Raison | Type d'alerte |
+|:---|:---|
+| `temperature_crit` | `temperature` |
+| `vibration_zscore>3` | `vibration` |
+| `no_data>15s` | `no_data` |
 
-##### 5.4. Table alerts
+Une machine à l'état `declared_idle` ou `declared_stopped` n'est pas en alerte (état `OK` côté monitoring).
+
+### 5.3. Table `alerts`
 
 | Colonne | Contenu |
-|---|---|
-| `machine_id` | Machine concernée |
-| `type` | temperature, vibration, power, rpm, no_data |
-| `severity` | warning ou critical |
-| `status` | active ou resolved |
-| `last_event_id` | Dernier événement de santé ayant modifié l'alerte |
-| `created_at`, `resolved_at` | Ouverture et résolution |
+|:---|:---|
+| `machine_id` | Machine concernée. |
+| `type` | `temperature`, `vibration`, `power`, `rpm` ou `no_data`. |
+| `severity` | `warning` ou `critical`. |
+| `status` | `active` ou `resolved`. |
+| `last_event_id` | Dernier événement de santé ayant modifié l'alerte. |
+| `created_at`, `resolved_at` | Ouverture et résolution. |
 
-Un index unique partiel sur `(machine_id, type) WHERE status = 'active'` garantit une seule alerte active par machine et par type, même avec plusieurs instances du service.
+Un **index unique partiel** sur `(machine_id, type) WHERE status = 'active'` garantit une seule alerte active par machine et par type, même avec plusieurs instances du service.
 
-(Adapter `-U` et `-d` à votre `.env`.)
-##### 5.8. Lancer en local, sans Docker
+### 5.4. Consulter les alertes dans PostgreSQL
+
+```powershell
+docker compose exec postgres psql -P pager=off -U admin -d maintenance -c "select machine_id,type,severity,status,created_at,resolved_at from alerts order by id;"
+```
+
+Adaptez `-U` et `-d` aux valeurs de votre `.env`.
+
+### 5.5. Journaux
+
+Chaque changement produit une ligne de notification simulée.
+
+| Exemple de journal | Signification |
+|:---|:---|
+| `NOTIFICATION [NOUVELLE] machine=M-02 type=temperature severity=warning` | Alerte ouverte. |
+| `NOTIFICATION [CHANGEMENT] machine=M-02 type=temperature severity=critical` | Sévérité modifiée. |
+| `NOTIFICATION [RESOLUE] machine=M-02 type=temperature severity=critical` | Alerte résolue. |
+
+**Consulter les notifications :**
+
+```powershell
+docker compose logs --no-log-prefix alert-service | Select-String "NOTIFICATION"
+```
+
+Sous bash :
+
+```bash
+docker compose logs --no-log-prefix alert-service | grep NOTIFICATION
+```
+
+### 5.6. Gestion des erreurs
+
+| Cas | Comportement |
+|:---|:---|
+| Événement illisible ou invalide | `nack` sans remise en file : le message part dans `q.dead`. |
+| Base de données indisponible (erreur transitoire) | `nack` avec remise en file : le message est retraité au retour de la base. |
+| Autre erreur de traitement | `nack` sans remise en file, vers `q.dead`. |
+| Traitement réussi | `ack` manuel. |
+| RabbitMQ indisponible | Reconnexion automatique toutes les 3 secondes. |
+
+L'état mémorisé par machine n'est mis à jour qu'après la validation en base. Après un redémarrage il est vide, mais l'index unique et la recherche de l'alerte active évitent tout doublon.
+
+### 5.7. Lancer en local, sans Docker
 
 ```powershell
 cd services\alert-service
@@ -425,15 +357,20 @@ python main.py
 
 ---
 
-#### 6. Tests
+## 6. Tests
 
 Les tests pytest ne nécessitent ni RabbitMQ ni PostgreSQL : le broker et la base sont simulés.
 
-##### 6.1. Exécution des tests
+### 6.1. Exécution des tests
+
+À répéter dans `services\ingestion-service`, `services\alert-service` et `services\machine-simulator`.
+
+**Exemple pour l'ingestion :**
 
 ```powershell
 cd services\ingestion-service
-# puis services\alert-service
+
+python -m venv venv
 
 .\venv\Scripts\activate
 
@@ -442,15 +379,361 @@ pip install -r requirements.txt pytest httpx
 python -m pytest -v
 ```
 
-##### 6.2. Fonctionnalités testées
+Répéter la même procédure dans les deux autres dossiers.
 
-| Service | Ce qui est vérifié |
-|---|---|
-| `ingestion-service` | 401 sans clé ou avec une mauvaise clé, 202 avec routing_key, message_id conservé et mode persistant, 422 sur un timestamp sans fuseau, un statut inconnu, un seq négatif, un UUID invalide ou un lot vide, 503 quand le broker est indisponible |
-| `alert-service` | Type d'alerte déduit des raisons, rejet des événements invalides, création d'une alerte sur WARN, battements répétés ignorés (aucun accès à la base), résolution sur OK, alerte no_data sur SILENT, filtre MIN_WARN_SEC, indépendance des machines |
+### 6.2. Fonctionnalités vérifiées
+
+| Service | Domaine | Vérifications |
+|:---|:---|:---|
+| `ingestion-service` | Authentification | 401 sans clé ou avec une mauvaise clé, sur les deux routes. |
+| `ingestion-service` | Cas nominal | 202 ; `routing_key`, `message_id` et mode persistant du message publié ; lot publié mesure par mesure. |
+| `ingestion-service` | Validation | 422 sur un `timestamp` sans fuseau, un statut inconnu, un `seq` négatif, un UUID invalide, des valeurs hors bornes, un lot vide ou trop grand. |
+| `ingestion-service` | Panne du broker | 503 si RabbitMQ est indisponible ou si la confirmation expire. |
+| `alert-service` | Création | `CRIT` et `SILENT` immédiats ; `WARN` seulement après `MIN_WARN_SEC`. |
+| `alert-service` | Anti-tempête | Battements répétés sans accès à la base ni notification. |
+| `alert-service` | Cycle de vie | Escalade, désescalade, résolution sur `OK`, résolution de `no_data` à la reprise. |
+| `alert-service` | Cooldown | Alerte récente rouverte sans nouvelle notification. |
+| `alert-service` | Erreurs | Message illisible vers `q.dead` ; base arrêtée : message remis en file, une seule alerte après la reprise. |
+| `machine-simulator` | Mesures | Format, `seq` croissant, `message_id` uniques, rampes de panne. |
+| `machine-simulator` | Fiabilité | Même mesure renvoyée avec backoff plafonné à 10 s ; pas de renvoi sur 4xx. |
+| `machine-simulator` | API | Changement de mode, 404 et 400 ; aucune émission en mode `stopped` ou `sensor_cut`. |
+
+Un workflow GitHub Actions (`.github/workflows/ci.yml`) lance ces tests à chaque pull request.
 
 ---
 
+### 6.3. Scénarios de démonstration
+
+Ces scénarios montrent le comportement de l'entrée des données et des alertes sur la plateforme complète.
+
+Ils s'exécutent à la main : le simulateur injecte les pannes, et on lit le résultat dans les journaux et dans PostgreSQL.
+
+### 6.3.1. Présentation des scénarios
+
+| N° | Scénario | Ce qu'il démontre | Durée |
+|:---:|:---|:---|:---:|
+| 1 | Surchauffe de M-02 | Une seule alerte par incident, de `warning` à `critical`, résolue au retour à la normale. | Environ 2 min |
+| 2 | Dérive de vibration de M-03 | L'alerte statistique précède la limite fixe (partie prédictive). | Environ 3 min |
+| 3 | Arrêt de M-01 | État `SILENT`, alerte `no_data`, résolue à la reprise. | Environ 1 min |
+| 4 | Validation de l'ingestion | Réponses 401, 422 et 202. | Quelques secondes |
+| 5 | RabbitMQ arrêté | 503, reprise du simulateur, aucune mesure perdue. | Environ 2 min |
+
+### 6.3.2. Préparation des scénarios
+
+La plateforme doit tourner : `docker compose ps` affiche tous les services `Up`.
+
+Les commandes interrogent PostgreSQL avec les identifiants par défaut de `.env.example` (`admin`, `maintenance`) ; adaptez `-U` et `-d` si vous les avez modifiés.
+
+**Définir deux fonctions utiles une seule fois dans le terminal :**
+
+**PowerShell (Windows) :**
+
+```powershell
+function sql($q) { docker compose exec postgres psql -P pager=off -U admin -d maintenance -c $q }
+
+function now { (Get-Date).ToUniversalTime().ToString("HH:mm:ss") }
+```
+
+**Bash (Linux, macOS) :**
+
+```bash
+sql() { docker compose exec postgres psql -P pager=off -U admin -d maintenance -c "$1"; }
+
+now() { date -u +%H:%M:%S; }
+```
+
+Les heures de la base sont en UTC, comme celles que renvoie `now`.
+
+Sous bash :
+- Remplacez `Start-Sleep -Seconds N` par `sleep N`.
+- Remplacez `curl.exe` par `curl -s`.
+
+**Avant chaque scénario**, vérifiez qu'aucune alerte n'est active (sinon attendez une minute après un `resume`) :
+
+```powershell
+sql "select count(*) as alertes_actives from alerts where status='active';"
+```
+
+**Pour partir d'un historique vide (supprime toutes les alertes) :**
+
+```powershell
+sql "truncate alerts;"
+```
+
+---
+
+### 6.3.3. Scénario 1 : Surchauffe de M-02
+
+**Objectif :** montrer qu'une panne produit une seule alerte, dont la sévérité évolue.
+
+**Étape 1 : injecter la surchauffe et attendre 40 secondes**
+
+```powershell
+now
+
+curl.exe -X POST localhost:8001/machines/M-02/mode/overheat
+
+Start-Sleep -Seconds 40
+```
+
+**Étape 2 : lire les alertes et les journaux**
+
+```powershell
+sql "select machine_id,type,severity,status,created_at from alerts where machine_id='M-02' order by id;"
+
+docker compose logs --no-log-prefix alert-service | Select-String "NOTIFICATION"
+```
+
+**Résultats attendus :**
+
+| Observation | Résultat attendu |
+|:---|:---|
+| Table `alerts` | Une seule ligne : `M-02 \| temperature \| critical \| active`. |
+| Journaux | `NOUVELLE ... warning`, puis `CHANGEMENT ... critical` environ 11 s plus tard. |
+| Tableau de bord ([http://localhost:8080](http://localhost:8080)) | M-02 passe en orange puis en rouge. |
+
+La température monte de 1,5 °C par mesure vers la limite de 90 °C, ce qui explique les 11 secondes.
+
+**Étape 3 : revenir à la normale et attendre une minute**
+
+```powershell
+now
+
+curl.exe -X POST localhost:8001/machines/M-02/resume
+
+Start-Sleep -Seconds 60
+
+sql "select machine_id,type,severity,status,created_at,resolved_at from alerts where machine_id='M-02' order by id;"
+```
+
+**Résultats attendus :**
+
+| Observation | Résultat attendu |
+|:---|:---|
+| Table `alerts` | La même ligne est `resolved`, avec `resolved_at` renseigné. |
+| Nombre de lignes | Inchangé : aucune nouvelle alerte. |
+
+La résolution n'est pas immédiate : la fenêtre glissante de 60 mesures du monitoring doit d'abord se vider.
+
+---
+
+### 6.3.4. Scénario 2 : Dérive de vibration de M-03
+
+**Objectif :** montrer que le système alerte **avant** que la limite fixe soit franchie.
+
+**Étape 1 : injecter la dérive et attendre 110 secondes**
+
+```powershell
+now
+
+curl.exe -X POST localhost:8001/machines/M-03/mode/vibration_drift
+
+Start-Sleep -Seconds 110
+```
+
+**Étape 2 : lire les scores de santé, puis les alertes**
+
+```powershell
+sql "select state, health_score, reasons, window_end from health_scores where machine_id='M-03' and state <> 'OK' and window_end > now() - interval '3 minutes' order by window_end;"
+
+sql "select type,severity,status,created_at,resolved_at from alerts where machine_id='M-03' and created_at > now() - interval '3 minutes' order by id;"
+```
+
+**Résultats attendus :**
+
+| Observation | Résultat attendu |
+|:---|:---|
+| Ordre des raisons dans `health_scores` | `vibration_zscore>3` **avant** `vibration_warn`, puis éventuellement `vibration_crit`. |
+| Avance de l'alerte | Écart entre ces deux premières lignes (environ 35 s lors de nos mesures). |
+| Table `alerts` | Une seule ligne `vibration` pour toute la dérive. |
+
+**Étape 3 : arrêter la dérive**
+
+```powershell
+curl.exe -X POST localhost:8001/machines/M-03/resume
+```
+
+Sur une dérive lente, la fenêtre glissante s'adapte et le z-score peut retomber quelques secondes avant que la limite fixe ne prenne le relais.
+
+Si le signal revient en moins de 30 secondes (`COOLDOWN_SEC`), l'alerte résolue est rouverte au lieu d'en créer une seconde : c'est pourquoi la table ne contient qu'une ligne.
+
+---
+
+### 6.3.5. Scénario 3 : Arrêt d'une machine (M-01)
+
+**Objectif :** montrer la détection d'une machine qui n'envoie plus rien.
+
+**Étape 1 : arrêter la machine et attendre 25 secondes**
+
+```powershell
+now
+
+curl.exe -X POST localhost:8001/machines/M-01/mode/stopped
+
+Start-Sleep -Seconds 25
+
+sql "select machine_id,type,severity,status,created_at from alerts where machine_id='M-01' order by id;"
+```
+
+**Résultat attendu :**
+
+| Observation | Résultat attendu |
+|:---|:---|
+| Table `alerts` | `M-01 \| no_data \| critical \| active`, créée environ 15 s après l'arrêt. |
+
+Le mode `stopped` fait cesser l'émission : le monitoring ne reçoit plus rien et déclare la machine silencieuse après `SILENT_TIMEOUT_SEC` (15 s).
+
+**Étape 2 : reprendre**
+
+```powershell
+now
+
+curl.exe -X POST localhost:8001/machines/M-01/resume
+
+Start-Sleep -Seconds 20
+
+sql "select machine_id,type,severity,status,created_at,resolved_at from alerts where machine_id='M-01' order by id;"
+```
+
+**Résultat attendu :**
+
+| Observation | Résultat attendu |
+|:---|:---|
+| Table `alerts` | L'alerte `no_data` est `resolved`. |
+
+Le mode `sensor_cut` produit le même résultat.
+
+---
+
+### 6.3.6. Scénario 4 : Validation de l'ingestion
+
+**Objectif :** montrer les trois réponses de l'ingestion à une requête non valide, mal authentifiée ou correcte.
+
+**Préparation :** le fichier `m.json` est celui de la section 4.4.
+
+Créer également une mesure dont le `timestamp` n'a pas de fuseau :
+
+```powershell
+@'
+{"message_id":"b1c9e0f2-7a4d-4c1e-9b3a-5d2f8e6a1c08","machine_id":"M-07","seq":1,
+ "timestamp":"2026-11-20T10:15:00","status":"running",
+ "values":{"temperature_c":71.4,"vibration_mms":3.8,"power_kw":22.6,"rpm":2980}}
+'@ | Out-File -Encoding ascii m_bad.json
+```
+
+**Les trois requêtes :**
+
+```powershell
+# 1. Sans clé d'API
+curl.exe -i -X POST localhost:8000/measures -H "Content-Type: application/json" --data-binary "@m.json"
+
+# 2. Timestamp sans fuseau
+curl.exe -i -X POST localhost:8000/measures -H "X-API-Key: dev-key" -H "Content-Type: application/json" --data-binary "@m_bad.json"
+
+# 3. Mesure valide
+curl.exe -i -X POST localhost:8000/measures -H "X-API-Key: dev-key" -H "Content-Type: application/json" --data-binary "@m.json"
+```
+
+**Résultats attendus :**
+
+| Requête | Réponse attendue |
+|:---|:---|
+| 1. Sans clé | `HTTP/1.1 401` |
+| 2. Timestamp sans fuseau | `HTTP/1.1 422` |
+| 3. Mesure valide | `HTTP/1.1 202` avec `{"status":"accepted", ...}` |
+
+Une mesure refusée (401 ou 422) n'entre jamais dans RabbitMQ.
+
+Les mêmes requêtes se testent depuis [http://localhost:8000/docs](http://localhost:8000/docs).
+
+**Nettoyage :**
+
+```powershell
+Remove-Item m.json, m_bad.json
+```
+
+Sous bash :
+
+```bash
+rm m.json m_bad.json
+```
+
+---
+
+### 6.3.7. Scénario 5 : RabbitMQ arrêté
+
+**Objectif :** montrer qu'aucune mesure n'est acceptée puis perdue quand le broker tombe.
+
+Ce scénario utilise le fichier `m.json` de la section 4.4.
+
+**Étape 1 : arrêter RabbitMQ**
+
+```powershell
+now
+
+docker compose stop rabbitmq
+
+Start-Sleep -Seconds 15
+
+docker compose logs --tail 10 --no-log-prefix machine-simulator
+
+curl.exe -i -X POST localhost:8000/measures -H "X-API-Key: dev-key" -H "Content-Type: application/json" --data-binary "@m.json"
+```
+
+**Résultats attendus :**
+
+| Observation | Résultat attendu |
+|:---|:---|
+| Journaux du simulateur | Lignes `retry` (erreur réseau ou 503), plus aucune ligne `-> 202` ; le délai augmente de 0,5 s à 10 s. |
+| Requête directe sur l'ingestion | `HTTP/1.1 503` : jamais « accepté » sans confirmation du broker. |
+
+**Étape 2 : redémarrer RabbitMQ**
+
+```powershell
+now
+
+docker compose start rabbitmq
+
+Start-Sleep -Seconds 45
+
+docker compose ps
+
+docker compose logs --tail 10 --no-log-prefix machine-simulator
+
+sql "select machine_id, count(*) as n, max(seq) - min(seq) + 1 as attendu from measurements where timestamp > now() - interval '10 minutes' group by machine_id order by 1;"
+```
+
+**Résultats attendus :**
+
+| Observation | Résultat attendu |
+|:---|:---|
+| Journaux du simulateur | Les lignes `-> 202` reprennent avec les mêmes `seq` (la mesure bloquée est renvoyée avec son `message_id` d'origine). |
+| `docker compose ps` | Tous les services redeviennent `Up`. |
+| Requête SQL | Pour chaque machine, `n` est égal à `attendu` : aucune mesure perdue. |
+
+Si un service reste arrêté, `docker compose restart <service>` le relance.
+
+La fenêtre de 10 minutes évite un faux écart si le simulateur a été redémarré, car `seq` repart alors à 1.
+
+---
+
+### 6.3.8. Remise à zéro entre deux démonstrations
+
+Pour remettre toutes les machines en mode normal :
+
+```powershell
+curl.exe -X POST localhost:8001/machines/M-01/resume
+
+curl.exe -X POST localhost:8001/machines/M-02/resume
+
+curl.exe -X POST localhost:8001/machines/M-03/resume
+```
+
+Attendez une minute avant le scénario suivant : la fenêtre glissante du monitoring doit retrouver un état normal.
+
+---
+
+**Fin de la partie de BENTALEB Nouhaila : Entrée des données et alertes.**
 ### Partie de ELQOURCHI Abdelhadi : base de données, stockage et query-api
 
 #### Base de données (`db/init.sql`)
