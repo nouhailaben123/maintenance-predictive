@@ -4,6 +4,7 @@ import time
 
 import pika
 import psycopg
+from prometheus_client import Counter, Histogram, start_http_server
 from psycopg.types.json import Jsonb
 
 RABBITMQ_HOST = os.environ.get("RABBITMQ_HOST", "localhost")
@@ -13,6 +14,7 @@ POSTGRES_HOST = os.environ.get("POSTGRES_HOST", "localhost")
 POSTGRES_USER = os.environ.get("POSTGRES_USER", "admin")
 POSTGRES_PASSWORD = os.environ.get("POSTGRES_PASSWORD", "admin123")
 POSTGRES_DB = os.environ.get("POSTGRES_DB", "maintenance")
+METRICS_PORT = int(os.environ.get("METRICS_PORT", "9103"))
 
 QUEUE_MEASURES = "q.storage"
 QUEUE_HEALTH = "q.health.store"
@@ -31,6 +33,21 @@ INSERT INTO health_scores
 VALUES (%s, %s, %s, %s, %s, %s, %s)
 ON CONFLICT (event_id) DO NOTHING
 """
+
+# Métriques Prometheus (exposées sur METRICS_PORT)
+MESSAGES = Counter(
+    "storage_messages",
+    "Messages traités par le storage-service",
+    ["queue", "outcome"],  # outcome : stored, duplicate, invalid, db_down, rejected
+)
+INSERT_SECONDS = Histogram(
+    "storage_insert_seconds",
+    "Durée d'une insertion en base",
+    ["queue"],
+)
+for _queue in ("measures", "health"):
+    for _outcome in ("stored", "duplicate", "invalid", "db_down", "rejected"):
+        MESSAGES.labels(_queue, _outcome)  # les séries existent dès le départ, à 0
 
 db = None
 
@@ -91,15 +108,18 @@ def make_handler(name, parse, sql):
             row = parse(json.loads(body))
         except (ValueError, KeyError, TypeError, AttributeError):
             print(f"[storage] {name}: invalid message -> dead letter queue", flush=True)
+            MESSAGES.labels(name, "invalid").inc()
             channel.basic_nack(method.delivery_tag, requeue=False)
             return
 
         # 2. Insert into the database.
         try:
-            db.execute(sql, row)
+            with INSERT_SECONDS.labels(name).time():
+                cursor = db.execute(sql, row)
         except (psycopg.OperationalError, psycopg.InterfaceError):
             # Database down: do NOT ack, the message goes back to the queue.
             print(f"[storage] {name}: database down, message kept in queue", flush=True)
+            MESSAGES.labels(name, "db_down").inc()
             channel.basic_nack(method.delivery_tag, requeue=True)
             time.sleep(3)
             db = connect_db()
@@ -107,10 +127,14 @@ def make_handler(name, parse, sql):
         except psycopg.Error as exc:
             # Data the database refuses (bad value): send to the dead letter queue.
             print(f"[storage] {name}: bad data -> dead letter queue: {exc}", flush=True)
+            MESSAGES.labels(name, "rejected").inc()
             channel.basic_nack(method.delivery_tag, requeue=False)
             return
 
         # 3. Everything worked: confirm to RabbitMQ.
+        # rowcount vaut 0 quand ON CONFLICT DO NOTHING a ignoré un doublon.
+        duplicate = getattr(cursor, "rowcount", 1) == 0
+        MESSAGES.labels(name, "duplicate" if duplicate else "stored").inc()
         channel.basic_ack(method.delivery_tag)
 
     return handler
@@ -118,6 +142,8 @@ def make_handler(name, parse, sql):
 
 def main():
     global db
+    start_http_server(METRICS_PORT)
+    print(f"[storage] metrics on port {METRICS_PORT}", flush=True)
     db = connect_db()
 
     while True:

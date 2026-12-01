@@ -5,19 +5,26 @@ rootdir: C:\Users\Lenovo\Documents\maintenance-predictive\services\storage-servi
 configfile: pytest.ini
 testpaths: tests
 plugins: anyio-4.16.0, locust-2.47.0
-collecting ... collected 12 items
+collecting ... collected 19 items
 
-tests/test_storage.py::test_parse_measure_keeps_column_order PASSED      [  8%]
-tests/test_storage.py::test_parse_health PASSED                          [ 16%]
-tests/test_storage.py::test_sql_ignores_duplicates PASSED                [ 25%]
-tests/test_storage.py::test_valid_measure_is_inserted_then_acked PASSED  [ 33%]
-tests/test_storage.py::test_valid_health_event_is_inserted_then_acked PASSED [ 41%]
-tests/test_storage.py::test_invalid_measure_goes_to_dead_letter_queue[not json] PASSED [ 50%]
-tests/test_storage.py::test_invalid_measure_goes_to_dead_letter_queue[] PASSED [ 58%]
-tests/test_storage.py::test_invalid_measure_goes_to_dead_letter_queue[body2] PASSED [ 66%]
-tests/test_storage.py::test_invalid_measure_goes_to_dead_letter_queue[body3] PASSED [ 75%]
-tests/test_storage.py::test_invalid_health_score_goes_to_dead_letter_queue PASSED [ 83%]
-tests/test_storage.py::test_database_down_keeps_the_message_in_the_queue PASSED [ 91%]
+tests/test_metrics.py::test_stored_message_is_counted PASSED             [  5%]
+tests/test_metrics.py::test_duplicate_is_counted_apart_from_stored PASSED [ 10%]
+tests/test_metrics.py::test_invalid_message_is_counted PASSED            [ 15%]
+tests/test_metrics.py::test_database_down_is_counted PASSED              [ 21%]
+tests/test_metrics.py::test_data_refused_by_the_database_is_counted PASSED [ 26%]
+tests/test_metrics.py::test_every_series_exists_from_the_start PASSED    [ 31%]
+tests/test_metrics.py::test_insert_duration_is_recorded PASSED           [ 36%]
+tests/test_storage.py::test_parse_measure_keeps_column_order PASSED      [ 42%]
+tests/test_storage.py::test_parse_health PASSED                          [ 47%]
+tests/test_storage.py::test_sql_ignores_duplicates PASSED                [ 52%]
+tests/test_storage.py::test_valid_measure_is_inserted_then_acked PASSED  [ 57%]
+tests/test_storage.py::test_valid_health_event_is_inserted_then_acked PASSED [ 63%]
+tests/test_storage.py::test_invalid_measure_goes_to_dead_letter_queue[not json] PASSED [ 68%]
+tests/test_storage.py::test_invalid_measure_goes_to_dead_letter_queue[] PASSED [ 73%]
+tests/test_storage.py::test_invalid_measure_goes_to_dead_letter_queue[body2] PASSED [ 78%]
+tests/test_storage.py::test_invalid_measure_goes_to_dead_letter_queue[body3] PASSED [ 84%]
+tests/test_storage.py::test_invalid_health_score_goes_to_dead_letter_queue PASSED [ 89%]
+tests/test_storage.py::test_database_down_keeps_the_message_in_the_queue PASSED [ 94%]
 tests/test_storage.py::test_data_refused_by_the_database_goes_to_dead_letter_queue PASSED [100%]
 
-============================= 12 passed in 0.34s ==============================
+============================= 19 passed in 1.36s ==============================
