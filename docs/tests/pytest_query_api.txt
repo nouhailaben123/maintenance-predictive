@@ -1,0 +1,34 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.2.0, pluggy-1.7.0 -- C:\Users\Lenovo\Documents\maintenance-predictive\.venv-load\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\Lenovo\Documents\maintenance-predictive\services\query-api
+configfile: pytest.ini
+testpaths: tests
+plugins: anyio-4.16.0, locust-2.47.0
+collecting ... collected 17 items
+
+tests/test_api.py::test_healthz PASSED                                   [  5%]
+tests/test_api.py::test_machines_with_and_without_data PASSED            [ 11%]
+tests/test_api.py::test_measurements_unknown_machine_is_404 PASSED       [ 17%]
+tests/test_api.py::test_measurements_are_returned_oldest_first PASSED    [ 23%]
+tests/test_api.py::test_measurements_default_limit_is_60 PASSED          [ 29%]
+tests/test_api.py::test_measurements_limit_is_validated[0] PASSED        [ 35%]
+tests/test_api.py::test_measurements_limit_is_validated[-1] PASSED       [ 41%]
+tests/test_api.py::test_measurements_limit_is_validated[1001] PASSED     [ 47%]
+tests/test_api.py::test_health_minutes_is_validated[0] PASSED            [ 52%]
+tests/test_api.py::test_health_minutes_is_validated[1441] PASSED         [ 58%]
+tests/test_api.py::test_health_returns_scores PASSED                     [ 64%]
+tests/test_api.py::test_health_unknown_machine_is_404 PASSED             [ 70%]
+tests/test_api.py::test_alerts_without_filter PASSED                     [ 76%]
+tests/test_api.py::test_alerts_status_filter PASSED                      [ 82%]
+tests/test_api.py::test_database_down_returns_503 PASSED                 [ 88%]
+tests/test_api.py::test_cors_is_open_for_the_dashboard PASSED            [ 94%]
+tests/test_api.py::test_session_is_read_only PASSED                      [100%]
+
+============================== warnings summary ===============================
+..\..\.venv-load\Lib\site-packages\starlette\testclient.py:40
+  C:\Users\Lenovo\Documents\maintenance-predictive\.venv-load\Lib\site-packages\starlette\testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 17 passed, 1 warning in 0.77s ========================
