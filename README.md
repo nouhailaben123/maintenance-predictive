@@ -129,6 +129,7 @@ Les données de PostgreSQL et de RabbitMQ sont conservées dans des volumes. N'u
 |---|---|---|
 | Tests unitaires de l'ingestion et des alertes | `python -m pytest -v` dans le dossier du service | Partie 6 |
 | Tests unitaires du monitoring (14 tests) | `pytest` dans `services\monitoring-service` | Partie 8.7 |
+| Tests unitaires du stockage (12 tests) et de la query-api (17 tests) | `python -m pytest -v` dans `services\storage-service`, puis `services\query-api` | Partie de ELQOURCHI Abdelhadi ; résultats dans `docs/tests/pytest_storage.txt` et `docs/tests/pytest_query_api.txt` |
 | Test de bout en bout | `python tests/e2e/e2e_surchauffe.py` (les services doivent tourner) | Injecte une surchauffe, vérifie le changement d'état, l'alerte, le retour à la normale |
 | Scénarios de panne | `python scripts/scenarios/run_scenarios.py --runs 3` | Partie 9 ; résultats dans `docs/tests/` |
 | Performance du monitoring (débit maximal d'une instance) | `python scripts/scenarios/perf_monitoring.py` | Partie 9.4 ; analyse dans [`docs/tests/PERFORMANCE_MONITORING.md`](docs/tests/PERFORMANCE_MONITORING.md) |
@@ -452,12 +453,175 @@ python -m pytest -v
 
 ### Partie de ELQOURCHI Abdelhadi : base de données, stockage et query-api
 
-> À COMPLÉTER par ELQOURCHI Abdelhadi, sur le modèle des autres parties (présentation, variables d'environnement, API, choix de conception, tests, lancement en local). Points attendus :
+#### Base de données (`db/init.sql`)
 
-- `db/init.sql` : tables `machines`, `measurements`, `thresholds`, `health_scores`, `alerts`, index, rôle `monitoring_ro` ; exécution au premier démarrage seulement.
-- `storage-service` : consomme `q.storage` et `q.health.store` ; insertion idempotente (`ON CONFLICT`) ; acquittement manuel après insertion ; messages invalides vers `q.dead` ; comportement quand PostgreSQL est indisponible.
-- `query-api` : routes `GET /machines`, `/machines/{id}/measurements`, `/machines/{id}/health`, `/alerts` ; port 8002 ; accès en lecture seule ; CORS.
-- Tests de charge (Locust) : débits testés (100, 500, 1000 mesures/s), résultats, goulots, scalabilité.
+##### Présentation
+
+PostgreSQL 16. Le schéma est créé par `db/init.sql`, monté dans `/docker-entrypoint-initdb.d/` du service `postgres`. PostgreSQL n'exécute ce script qu'au **premier démarrage sur un volume vide** : pour appliquer une modification, il faut recréer le volume (une seule fois, et prévenir l'équipe) :
+
+```powershell
+docker compose down
+docker volume rm maintenance-predictive_pgdata
+docker compose up -d
+```
+
+Ne jamais utiliser `docker compose down -v` : l'option efface aussi les données de RabbitMQ.
+
+##### Tables
+
+| Table | Contenu | Contraintes et index |
+|---|---|---|
+| `machines` | `machine_id`, `type` | clé primaire `machine_id` ; données de départ : M-01 à M-05, type `default` |
+| `measurements` | une ligne par mesure : `message_id`, `machine_id`, `seq`, `timestamp`, `status`, `temperature_c`, `vibration_mms`, `power_kw`, `rpm`, `received_at` | `message_id` UNIQUE ; index `(machine_id, timestamp)` ; `received_at` = heure d'insertion (défaut `now()`) |
+| `thresholds` | limites par type de machine et par métrique : `warn_min`, `warn_max`, `crit_min`, `crit_max` | clé primaire `(machine_type, metric)` ; valeurs du type `default` : température 80 / 90, vibration 6 / 8, puissance 30 / 35, vitesse 2500 à 3500 / 2000 à 4000 |
+| `health_scores` | un événement de santé : `event_id`, `machine_id`, `state`, `health_score`, `reasons` (JSON), `samples`, `window_end`, `received_at` | `event_id` UNIQUE ; index `(machine_id, window_end)` |
+| `alerts` | `machine_id`, `type`, `severity`, `status` (`active` ou `resolved`), `created_at`, `resolved_at`, `last_event_id` | index unique partiel `one_active_alert` sur `(machine_id, type)` pour `status = 'active'` : une seule alerte active par machine et par type |
+
+Le rôle SQL `monitoring_ro` est créé avec le droit `SELECT` sur `measurements`, `machines` et `thresholds`.
+
+##### Choix de conception
+
+- **Idempotence** : `message_id` et `event_id` sont UNIQUE, et les insertions utilisent `ON CONFLICT DO NOTHING`. RabbitMQ garantit « au moins une fois » : un message peut arriver deux fois, et la base ne garde qu'une ligne.
+- **Deux états distincts** : `measurements.status` est l'état déclaré par la machine (`running`, `idle`, `stopped`), `health_scores.state` est l'état de santé calculé (`OK`, `WARN`, `CRIT`, `SILENT`).
+- **`received_at`** : permet de mesurer la latence de bout en bout (`received_at` moins `timestamp`) et le temps de rattrapage après une panne.
+- **Pas de clé étrangère** entre les tables : une insertion n'échoue jamais parce qu'une machine est absente de `machines`, et l'ordre d'arrivée des messages n'a pas d'importance. Contrepartie : la base n'impose pas la cohérence entre les tables.
+
+#### Storage Service
+
+##### Présentation
+
+Le `storage-service` (Python, `pika`, `psycopg`) archive dans PostgreSQL ce qui circule dans RabbitMQ. Il consomme deux files :
+
+| File | Contenu | Table |
+|---|---|---|
+| `q.storage` | mesures publiées dans `measures.fanout` | `measurements` |
+| `q.health.store` | événements de santé publiés dans `health.fanout` | `health_scores` |
+
+##### Variables d'environnement
+
+| Variable | Rôle | Défaut |
+|---|---|---|
+| `RABBITMQ_HOST`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | Accès au broker (dans Docker : `rabbitmq`) | `localhost`, `admin`, `admin123` |
+| `POSTGRES_HOST`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Accès à la base (dans Docker : `postgres`) | `localhost`, `admin`, `admin123`, `maintenance` |
+
+Les valeurs par défaut correspondent au `.env` de développement et servent au lancement local ; dans Docker, le Compose transmet les valeurs du `.env`. Les ports (5672 et 5432), la pause de reconnexion (3 s) et le nombre de messages en cours (`prefetch` de 50) sont fixés dans le code.
+
+##### Traitement d'un message
+
+| Situation | Réaction du service | Résultat |
+|---|---|---|
+| Message valide | `INSERT ... ON CONFLICT DO NOTHING`, puis acquittement (ack) | une ligne en base |
+| Message déjà reçu (même `message_id` ou `event_id`) | l'insertion ne fait rien, puis ack | pas de doublon |
+| JSON illisible, champ manquant, `health_score` non numérique | nack sans remise en file | le message part dans la file morte `q.dead` |
+| Valeur refusée par la base | nack sans remise en file | `q.dead` |
+| PostgreSQL indisponible | nack avec remise en file, pause de 3 s, reconnexion à la base | message conservé, inséré au retour de la base |
+| RabbitMQ indisponible | nouvelle tentative de connexion toutes les 3 s | reprise automatique |
+
+##### Choix de conception
+
+- **Acquittement manuel après l'insertion** : un message n'est confirmé à RabbitMQ qu'une fois en base. Si le service s'arrête en pleine insertion, RabbitMQ renvoie le message.
+- **Une insertion et un commit par message** (mode `autocommit`) : simple, mais c'est ce qui limite le débit. Les tests de charge donnent environ 380 messages/s par instance (estimation, voir plus bas). L'insertion par lots n'est pas implémentée : c'est la première amélioration suggérée par les mesures.
+- **Passage à l'échelle** : le service ne garde aucun état local. Plusieurs instances lisent la même file et se partagent les messages : `docker compose up -d --scale storage-service=3`.
+
+##### Lancer en local, sans Docker
+
+Il faut RabbitMQ et PostgreSQL, qui publient leurs ports sur `localhost` :
+
+```powershell
+docker compose up -d rabbitmq rabbitmq-init postgres
+cd services\storage-service
+python -m venv venv
+.\venv\Scripts\activate
+pip install -r requirements.txt
+python main.py
+```
+
+#### Query API
+
+##### Présentation
+
+La `query-api` (FastAPI, port **8002**) est la seule porte du dashboard vers les données. Elle ne fait que lire PostgreSQL. Documentation interactive : <http://localhost:8002/docs>.
+
+##### Variables d'environnement
+
+| Variable | Rôle | Défaut |
+|---|---|---|
+| `POSTGRES_HOST`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Accès à la base (dans Docker : `postgres`) | `localhost`, `admin`, `admin123`, `maintenance` |
+
+##### Routes API
+
+| Route | Réponse |
+|---|---|
+| `GET /healthz` | `{"status": "ok"}` |
+| `GET /machines` | une entrée par machine : `machine_id`, `type`, `status`, `state`, `health_score`, `reasons`, `window_end`, `latest` (`timestamp`, `temperature_c`, `vibration_mms`, `power_kw`, `rpm`). Une machine sans donnée renvoie `state` et `latest` à `null` |
+| `GET /machines/{id}/measurements?limit=60` | dernières mesures, de la plus ancienne à la plus récente (`limit` de 1 à 1000, 60 par défaut) |
+| `GET /machines/{id}/health?minutes=30` | historique `window_end`, `health_score`, `state` (`minutes` de 1 à 1440, 30 par défaut) |
+| `GET /alerts?status=active` | alertes, les plus récentes d'abord (200 au plus) ; filtre `status` facultatif |
+
+Codes d'erreur : `404` machine inconnue, `422` paramètre hors limites, `503` base indisponible.
+
+##### Choix de conception
+
+- **Lecture seule garantie par la base** : chaque connexion s'ouvre avec `default_transaction_read_only=on`, donc PostgreSQL refuse toute écriture, même en cas d'erreur de code.
+- **`GET /machines` en une requête** : deux sous-requêtes `LATERAL` retrouvent la dernière mesure et le dernier score de chaque machine.
+- **CORS ouvert** à toutes les origines, pour que le dashboard (port 8080) puisse appeler l'API (port 8002).
+
+#### Tests unitaires (stockage et query-api)
+
+Comme pour les autres services, ni RabbitMQ ni PostgreSQL ne sont nécessaires : la base et le canal RabbitMQ sont simulés.
+
+```powershell
+cd services\query-api
+# puis services\storage-service, un service à la fois (chacun a un main.py)
+
+.\venv\Scripts\activate
+
+pip install -r requirements-dev.txt
+
+python -m pytest -v
+```
+
+Résultats : [`docs/tests/pytest_query_api.txt`](docs/tests/pytest_query_api.txt) et [`docs/tests/pytest_storage.txt`](docs/tests/pytest_storage.txt).
+
+| Service | Ce qui est vérifié |
+|---|---|
+| `query-api` (17 tests) | forme de la réponse de `/machines` et `null` pour une machine sans donnée, 404 sur une machine inconnue, mesures de la plus ancienne à la plus récente, limites de `limit` et `minutes` (422), filtre `status` des alertes, 503 quand la base est indisponible, CORS, connexion en lecture seule |
+| `storage-service` (12 tests) | colonnes envoyées à l'insertion, `ON CONFLICT` présent dans les deux requêtes, insertion puis ack d'une mesure et d'un événement de santé, messages invalides refusés sans remise en file (`q.dead`), pas d'ack et remise en file quand la base est indisponible, reconnexion, valeur refusée par la base |
+
+#### Tests de charge et scalabilité (Locust)
+
+Locust envoie des lots de 10 mesures à l'ingestion (`POST /measures/batch`) pour les machines M-04 et M-05, pendant 60 s, avec 1, 2 puis 3 instances du stockage. Le simulateur est arrêté pendant les essais. La latence de bout en bout est `received_at` moins `timestamp`. Le contrôle des `seq` ne montre aucune perte ni aucun doublon dans les 7 essais.
+
+| Instances du stockage | Cible (mes/s) | Débit réel | Bout en bout p50 | Retard max de `q.storage` | Rattrapage |
+|---|---|---|---|---|---|
+| 1 | 100 | 100 | 0,64 s | 35 | 5 s |
+| 1 | 500 | 496 | 9,9 s | 6 874 | 18 s |
+| 1 | 1000 | 668 | 34,4 s | 20 448 | 50 s |
+| 2 | 500 | 495 | 0,44 s | 26 | 3 s |
+| 2 | 1000 | 584 | 7,3 s | 4 826 | 12 s |
+| 3 | 500 | 492 | 0,32 s | 34 | 3 s |
+| 3 | 1000 | 544 | 1,4 s | 119 | 11 s |
+
+Ce que montrent les mesures :
+
+- **Une instance du stockage ne suffit pas à 500 mesures/s** : les messages attendent dans `q.storage` (rien n'est perdu) et la latence atteint 10 s. Deux instances suffisent à ce débit.
+- **À 1000 mesures/s, chaque instance supplémentaire réduit le retard** : environ 20 000, puis 4 800, puis 119 messages en attente.
+- **Le goulot suivant est l'ingestion** : la cible de 1000 mesures/s n'est jamais atteinte (544 à 668 mesures/s sur ce PC).
+- **`q.monitoring` n'a jamais dépassé 34 messages en attente** : le monitoring n'est pas un goulot.
+
+Un seul PC portable fait tourner Locust, Docker et tous les services : les valeurs absolues lui sont propres, ce sont les comparaisons qui comptent. Analyse complète, méthode et limites : [`docs/tests/ANALYSE.md`](docs/tests/ANALYSE.md). Reproduction (environ 12 minutes, environnement Python avec `locust`) :
+
+```powershell
+pip install locust
+bash tests/load/run_all.sh
+```
+
+#### Limites de cette partie
+
+- **`monitoring_ro` n'est utilisé par aucun service** : le monitoring, le stockage et la query-api se connectent avec l'utilisateur principal du `.env`. La lecture seule de la query-api repose sur l'option de session, pas sur ce rôle. Son mot de passe (`change_me`) est dans `db/init.sql` : valeur de développement.
+- **Une insertion par message** : environ 380 messages/s par instance du stockage. L'insertion par lots n'est pas faite.
+- **Query-api** : une connexion à la base par requête (pas de pool), pas d'authentification, CORS ouvert à toutes les origines, pas de pagination (limites fixes).
+- **Tests automatisés** : les tests unitaires simulent la base. Le comportement réel de PostgreSQL (unicité, `ON CONFLICT`) est vérifié par les tests de charge (contrôle des `seq`) et par des essais manuels, pas par un test d'intégration automatisé.
 
 ---
 
