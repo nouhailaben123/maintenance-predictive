@@ -12,7 +12,6 @@ Cette partie couvre trois services : `machine-simulator`, `ingestion-service` et
 6. [Tests](#tests)
 7. [Documentation détaillée par service](#documentation-détaillée-par-service)
 8. [Structure du dépôt](#structure-du-dépôt), [Technologies](#technologies), [Dépannage](#dépannage), [Sécurité](#sécurité-environnement-de-démonstration), [Équipe](#équipe)
-
 ---
 
 ## 1. Vue d'ensemble
