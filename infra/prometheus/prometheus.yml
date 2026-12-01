@@ -16,3 +16,14 @@ scrape_configs:
       family: [queue_coarse_metrics, queue_consumer_count]
     static_configs:
       - targets: ["rabbitmq:15692"]
+
+  - job_name: query-api
+    static_configs:
+      - targets: ["query-api:8002"]
+
+  # DNS : une cible par instance, même après docker compose up --scale storage-service=N
+  - job_name: storage-service
+    dns_sd_configs:
+      - names: ["storage-service"]
+        type: A
+        port: 9103

@@ -1,8 +1,10 @@
 import os
+import time
 
 import psycopg
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from psycopg.rows import dict_row
 
 POSTGRES_HOST = os.environ.get("POSTGRES_HOST", "localhost")
@@ -19,6 +21,33 @@ app.add_middleware(
     allow_methods=["GET"],
     allow_headers=["*"],
 )
+
+
+# Métriques Prometheus : GET /metrics
+REQUESTS = Counter("queryapi_requests", "Requêtes reçues par la query-api",
+                   ["method", "route", "status"])
+LATENCY = Histogram("queryapi_request_seconds", "Durée des requêtes de la query-api", ["route"])
+
+
+@app.middleware("http")
+async def count_requests(request: Request, call_next):
+    start = time.perf_counter()
+    status = "500"
+    try:
+        response = await call_next(request)
+        status = str(response.status_code)
+        return response
+    finally:
+        route = request.scope.get("route")
+        path = route.path if route is not None else "unmatched"
+        if path != "/metrics":
+            REQUESTS.labels(request.method, path, status).inc()
+            LATENCY.labels(path).observe(time.perf_counter() - start)
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 def query(sql, params=()):

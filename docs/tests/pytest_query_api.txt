@@ -5,25 +5,31 @@ rootdir: C:\Users\Lenovo\Documents\maintenance-predictive\services\query-api
 configfile: pytest.ini
 testpaths: tests
 plugins: anyio-4.16.0, locust-2.47.0
-collecting ... collected 17 items
+collecting ... collected 23 items
 
-tests/test_api.py::test_healthz PASSED                                   [  5%]
-tests/test_api.py::test_machines_with_and_without_data PASSED            [ 11%]
-tests/test_api.py::test_measurements_unknown_machine_is_404 PASSED       [ 17%]
-tests/test_api.py::test_measurements_are_returned_oldest_first PASSED    [ 23%]
-tests/test_api.py::test_measurements_default_limit_is_60 PASSED          [ 29%]
-tests/test_api.py::test_measurements_limit_is_validated[0] PASSED        [ 35%]
-tests/test_api.py::test_measurements_limit_is_validated[-1] PASSED       [ 41%]
-tests/test_api.py::test_measurements_limit_is_validated[1001] PASSED     [ 47%]
-tests/test_api.py::test_health_minutes_is_validated[0] PASSED            [ 52%]
-tests/test_api.py::test_health_minutes_is_validated[1441] PASSED         [ 58%]
-tests/test_api.py::test_health_returns_scores PASSED                     [ 64%]
-tests/test_api.py::test_health_unknown_machine_is_404 PASSED             [ 70%]
-tests/test_api.py::test_alerts_without_filter PASSED                     [ 76%]
-tests/test_api.py::test_alerts_status_filter PASSED                      [ 82%]
-tests/test_api.py::test_database_down_returns_503 PASSED                 [ 88%]
-tests/test_api.py::test_cors_is_open_for_the_dashboard PASSED            [ 94%]
-tests/test_api.py::test_session_is_read_only PASSED                      [100%]
+tests/test_api.py::test_healthz PASSED                                   [  4%]
+tests/test_api.py::test_machines_with_and_without_data PASSED            [  8%]
+tests/test_api.py::test_measurements_unknown_machine_is_404 PASSED       [ 13%]
+tests/test_api.py::test_measurements_are_returned_oldest_first PASSED    [ 17%]
+tests/test_api.py::test_measurements_default_limit_is_60 PASSED          [ 21%]
+tests/test_api.py::test_measurements_limit_is_validated[0] PASSED        [ 26%]
+tests/test_api.py::test_measurements_limit_is_validated[-1] PASSED       [ 30%]
+tests/test_api.py::test_measurements_limit_is_validated[1001] PASSED     [ 34%]
+tests/test_api.py::test_health_minutes_is_validated[0] PASSED            [ 39%]
+tests/test_api.py::test_health_minutes_is_validated[1441] PASSED         [ 43%]
+tests/test_api.py::test_health_returns_scores PASSED                     [ 47%]
+tests/test_api.py::test_health_unknown_machine_is_404 PASSED             [ 52%]
+tests/test_api.py::test_alerts_without_filter PASSED                     [ 56%]
+tests/test_api.py::test_alerts_status_filter PASSED                      [ 60%]
+tests/test_api.py::test_database_down_returns_503 PASSED                 [ 65%]
+tests/test_api.py::test_cors_is_open_for_the_dashboard PASSED            [ 69%]
+tests/test_api.py::test_session_is_read_only PASSED                      [ 73%]
+tests/test_metrics.py::test_metrics_endpoint_is_exposed PASSED           [ 78%]
+tests/test_metrics.py::test_requests_are_counted_by_route_and_status PASSED [ 82%]
+tests/test_metrics.py::test_route_label_is_the_template_not_the_machine_id PASSED [ 86%]
+tests/test_metrics.py::test_validation_errors_are_counted_with_their_status PASSED [ 91%]
+tests/test_metrics.py::test_unknown_paths_share_one_label PASSED         [ 95%]
+tests/test_metrics.py::test_the_metrics_route_does_not_count_itself PASSED [100%]
 
 ============================== warnings summary ===============================
 ..\..\.venv-load\Lib\site-packages\starlette\testclient.py:40
@@ -31,4 +37,4 @@ tests/test_api.py::test_session_is_read_only PASSED                      [100%]
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 17 passed, 1 warning in 0.77s ========================
+======================== 23 passed, 1 warning in 4.77s ========================
