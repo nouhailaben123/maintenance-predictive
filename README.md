@@ -21,6 +21,12 @@ Des machines simulées envoient leurs mesures (température, vibration, consomma
 
 ## Architecture
 
+
+```text
+machine-simulator --REST--> ingestion-service --AMQP--> measures.fanout --> (stockage, monitoring)
+
+                   (monitoring) --> health.fanout --> q.alerts --> alert-service --> table alerts
+```
 ```mermaid
 flowchart LR
   SIM[machine-simulator] -->|REST| ING[ingestion-service]
@@ -150,27 +156,11 @@ Chaque partie décrit le fonctionnement, les variables d'environnement, les choi
 
 Cette partie couvre trois services : `machine-simulator`, `ingestion-service` et `alert-service`, ainsi que leurs tests et les scénarios de démonstration.
 
-## Sommaire de cette partie
 
-1. [Architecture](#architecture)
-2. [Prérequis](#prérequis)
-3. [Installation et lancement](#installation-et-lancement)
-4. [Configuration](#configuration)
-5. [Utilisation](#utilisation)
-6. [Tests](#tests)
-7. [Documentation détaillée par service](#documentation-détaillée-par-service)
-8. [Structure du dépôt](#structure-du-dépôt), [Technologies](#technologies), [Dépannage](#dépannage), [Sécurité](#sécurité-environnement-de-démonstration), [Équipe](#équipe)
----
 
 ## 1. Vue d'ensemble
 
-### Architecture
 
-```text
-machine-simulator --REST--> ingestion-service --AMQP--> measures.fanout --> (stockage, monitoring)
-
-                   (monitoring) --> health.fanout --> q.alerts --> alert-service --> table alerts
-```
 
 ### Services concernés
 
