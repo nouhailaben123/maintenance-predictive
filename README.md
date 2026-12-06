@@ -161,7 +161,6 @@ machine-simulator --REST--> ingestion-service --AMQP--> measures.fanout --> (sto
 
                    (monitoring) --> health.fanout --> q.alerts --> alert-service --> table alerts
 ```
-
 ### Services concernés
 
 | Service | Rôle | Port |
