@@ -4,6 +4,10 @@ Plateforme distribuée de **maintenance prédictive** de machines industrielles 
 
 Des machines simulées envoient leurs mesures (température, vibration, consommation électrique, vitesse de rotation). Le système les stocke, calcule un **score de santé** par machine, déclenche des **alertes** et affiche l'état des machines et du système dans un tableau de bord. Chaque service tourne dans son propre conteneur Docker et communique par REST ou par RabbitMQ.
 
+## Vidéo de démonstration
+
+[Regarder ou télécharger la vidéo](https://github.com/nouhailaben123/maintenance-predictive/releases/tag/v1.0-demo) : surchauffe, dérive de vibration, machine silencieuse et arrêt du service de stockage.
+
 ## Sommaire
 
 1. [Architecture](#architecture)
