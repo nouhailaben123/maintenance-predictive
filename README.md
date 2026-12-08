@@ -8,6 +8,9 @@ Des machines simulées envoient leurs mesures (température, vibration, consomma
 
 [Regarder ou télécharger la vidéo](https://github.com/nouhailaben123/maintenance-predictive/releases/tag/v1.0-demo) : surchauffe, dérive de vibration, machine silencieuse et arrêt du service de stockage.
 
+ ## Livrables
+- Rapport : [docs/Rapport_Project_G1.pdf](docs/Rapport_Project_G1.pdf)
+- Présentation : [docs/Presentation_Groupe.pdf](docs/Presentation_Groupe.pdf)
 ## Sommaire
 
 1. [Architecture](#architecture)
